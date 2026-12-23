@@ -16,6 +16,8 @@
 サーバが返す **HTML 断片だけ**で画面を駆動する。さらに **Out-of-Band (OOB) swap** により、
 単一の HTTP レスポンスで画面内のまったく異なる 2 領域(左の操作対象と右のインスペクター)を同時に書き換える。
 
+**開く**: https://http-anatomy.riumu.net/
+
 ## クイックスタート
 ```sh
 go run .            # → http://localhost:8080
