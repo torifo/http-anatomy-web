@@ -44,7 +44,7 @@
       --grid:rgba(0,0,0,.028); --glow:rgba(13,148,136,.06); --shadow:rgba(15,30,50,.12);
     }
     :root {
-      --font-ui:'IBM Plex Sans',ui-sans-serif,system-ui,sans-serif; --font-mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+      --font-ui:'IBM Plex Sans',ui-sans-serif,system-ui,sans-serif; --font-mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,'Hiragino Sans','Yu Gothic',Meiryo,monospace;
       --r:8px; --head:70px; --pad:22px;
     }
     * { box-sizing:border-box; }
@@ -175,12 +175,20 @@
     /* Inspector */
     .exchange { margin-bottom:18px; overflow:hidden; background:var(--panel); border:1px solid var(--line); border-radius:10px; }
     .exchange > div { padding:14px; }
-    .exchange .res { border-top:1px solid var(--line); }
+    .exchange > div + div { border-top:1px solid var(--line); }
     .sec-label { margin-bottom:8px; font:600 13px/1.4 var(--font-ui); }
     .req h3.sec-label { color:var(--req); }
+    .srv h3.sec-label { color:var(--accent); }
     .res h3.sec-label { color:var(--res); }
     .trip.err ~ .exchange .res h3.sec-label { color:var(--err); }
-    .res h4.sec-label { margin:14px 0 8px; color:var(--muted); }
+    h4.sec-label { margin:14px 0 8px; color:var(--muted); }
+    .phrase { display:inline-block; }
+    /* What an update did to each stored field */
+    .fields { display:grid; grid-template-columns:auto minmax(0,1fr); gap:10px 14px; margin:0; font:400 13px/1.65 var(--font-mono); }
+    .fields dt { color:var(--muted); }
+    .fields dd { margin:0; }
+    .fields .mark { display:block; color:var(--muted); font-family:var(--font-ui); }
+    .fields .on { color:var(--accent); font-weight:600; }
     .reqline { font:600 14px/1.8 var(--font-mono); }
     .reqline .method, .reqline .status { display:inline-block; }
     pre { margin:8px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; font:400 13px/1.65 var(--font-mono); color:var(--muted); }
@@ -306,8 +314,8 @@
 
       <ol class="guide-steps">
         <li><span class="method m-POST">POST</span><span>タスクを<strong>追加</strong> → 新しい行が増え、インスペクターに <code>201 Created</code> と <code>HX-Trigger</code>（画面の隅に出るお知らせ）が出る。</span></li>
-        <li><span class="method m-PATCH">PATCH</span><span><strong>チェックを押して完了</strong>に → 1 フィールドだけの<strong>部分更新</strong>。</span></li>
-        <li><span class="method m-PUT">PUT</span><span>タスク名を<strong>編集して Enter</strong>（か「保存」）→ title+done をまとめて差し替える<strong>全置換</strong>（冪等）。</span></li>
+        <li><span class="method m-PATCH">PATCH</span><span><strong>チェックを押して完了</strong>に → 1 フィールドだけの<strong>部分更新</strong>。送った本文は空で、変わるのは <code>done</code> だけ。</span></li>
+        <li><span class="method m-PUT">PUT</span><span>タスク名を<strong>編集して Enter</strong>（か「保存」）→ title+done をまとめて差し替える<strong>全置換</strong>（冪等）。変えていない <code>done</code> も、送った本文に入っている。</span></li>
         <li><span class="method m-DELETE">DELETE</span><span><strong>削除</strong> → 確認ダイアログ（<code>hx-confirm</code>）の後、行が消える。</span></li>
         <li><span class="status err">409</span><span><strong>同じ名前を再追加</strong> → 重複は <code>409 Conflict</code>。エラー応答も可視化される。</span></li>
         <li><span class="method m-GET">GET</span><span>検索ボックスに<strong>入力</strong> → 300ms 後に絞り込み（<code>hx-trigger</code> + クエリ文字列）。「すべて・未完了・完了」でも絞り込める。</span></li>

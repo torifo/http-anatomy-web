@@ -92,8 +92,9 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 // single response: the inspector carries hx-swap-oob so one request updates
 // two regions. The primary string is captured into the exchange first, so
 // the inspector never renders its own OOB block.
-func (s *Server) writeWithInspector(w http.ResponseWriter, r *http.Request, sid, primary string, status int) {
+func (s *Server) writeWithInspector(w http.ResponseWriter, r *http.Request, sid, primary string, status int, changes ...model.Change) {
 	ex := inspector.BuildExchange(r, primary, status, w.Header())
+	ex.Changes = changes
 	s.store.AppendHistory(sid, ex)
 	insp, err := renderToString("inspector", InspectorView{
 		OOB:     true,
@@ -123,9 +124,22 @@ func (s *Server) respondError(w http.ResponseWriter, r *http.Request, sid string
 	s.writeWithInspector(w, r, sid, primary, code)
 }
 
+// change compares a stored field before and after an update.
+func change(r *http.Request, name, before, after string) model.Change {
+	_, sent := r.PostForm[name]
+	return model.Change{Name: name, Before: before, After: after, Sent: sent}
+}
+
+func todoChanges(r *http.Request, before, after model.Todo) []model.Change {
+	return []model.Change{
+		change(r, "title", before.Title, after.Title),
+		change(r, "done", strconv.FormatBool(before.Done), strconv.FormatBool(after.Done)),
+	}
+}
+
 // respondTodo sends the changed row (nil after a delete, so the row's
 // outerHTML is replaced with nothing) and the counter above the list.
-func (s *Server) respondTodo(w http.ResponseWriter, r *http.Request, sid string, row *model.Todo, status int) {
+func (s *Server) respondTodo(w http.ResponseWriter, r *http.Request, sid string, row *model.Todo, status int, changes ...model.Change) {
 	primary, err := renderToString("todo-change", TodoChange{
 		Row:   row,
 		Count: buildTodosView(s.store.Todos(sid), "", "all"),
@@ -134,7 +148,7 @@ func (s *Server) respondTodo(w http.ResponseWriter, r *http.Request, sid string,
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.writeWithInspector(w, r, sid, primary, status)
+	s.writeWithInspector(w, r, sid, primary, status, changes...)
 }
 
 func (s *Server) handleTodosFragment(w http.ResponseWriter, r *http.Request) {
@@ -193,13 +207,13 @@ func (s *Server) handlePutTodo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	done := r.FormValue("done") == "true" || r.FormValue("done") == "on"
-	t, found := s.store.ReplaceTodo(sid, id, title, done)
+	before, t, found := s.store.ReplaceTodo(sid, id, title, done)
 	if !found {
 		s.respondError(w, r, sid, http.StatusNotFound, msgTodoGone)
 		return
 	}
 	w.Header().Set("HX-Trigger", toast("replaced"))
-	s.respondTodo(w, r, sid, &t, http.StatusOK)
+	s.respondTodo(w, r, sid, &t, http.StatusOK, todoChanges(r, before, t)...)
 }
 
 func (s *Server) handlePatchTodo(w http.ResponseWriter, r *http.Request) {
@@ -218,20 +232,20 @@ func (s *Server) handlePatchTodo(w http.ResponseWriter, r *http.Request) {
 			s.respondError(w, r, sid, http.StatusUnprocessableEntity, msgNameRequired)
 			return
 		}
-		t, found := s.store.UpdateTodo(sid, id, title)
+		before, t, found := s.store.UpdateTodo(sid, id, title)
 		if !found {
 			s.respondError(w, r, sid, http.StatusNotFound, msgTodoGone)
 			return
 		}
-		s.respondTodo(w, r, sid, &t, http.StatusOK)
+		s.respondTodo(w, r, sid, &t, http.StatusOK, todoChanges(r, before, t)...)
 		return
 	}
-	t, found := s.store.ToggleTodo(sid, id)
+	before, t, found := s.store.ToggleTodo(sid, id)
 	if !found {
 		s.respondError(w, r, sid, http.StatusNotFound, msgTodoGone)
 		return
 	}
-	s.respondTodo(w, r, sid, &t, http.StatusOK)
+	s.respondTodo(w, r, sid, &t, http.StatusOK, todoChanges(r, before, t)...)
 }
 
 func (s *Server) handleDeleteTodo(w http.ResponseWriter, r *http.Request) {
@@ -280,7 +294,7 @@ func (s *Server) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := clip(r.FormValue("email"))
-	u, found := s.store.UpdateUser(sid, id, name, email)
+	before, u, found := s.store.UpdateUser(sid, id, name, email)
 	if !found {
 		s.respondError(w, r, sid, http.StatusNotFound, msgUserGone)
 		return
@@ -290,7 +304,8 @@ func (s *Server) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.writeWithInspector(w, r, sid, primary, http.StatusOK)
+	s.writeWithInspector(w, r, sid, primary, http.StatusOK,
+		change(r, "name", before.Name, u.Name), change(r, "email", before.Email, u.Email))
 }
 
 func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {

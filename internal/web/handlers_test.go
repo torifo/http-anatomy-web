@@ -226,6 +226,47 @@ func TestPutTodoFullReplace(t *testing.T) {
 	}
 }
 
+// What was sent and what it changed is where PUT and PATCH differ.
+func TestInspectorTellsPutFromPatch(t *testing.T) {
+	h := newTestServer()
+	do(t, h, "POST", "/api/todos", "s", url.Values{"title": {"old"}})
+	do(t, h, "POST", "/api/users", "s", url.Values{"name": {"Ada"}, "email": {""}})
+	steps := []struct {
+		name, method, path string
+		form               url.Values
+		want               []string
+	}{
+		{"PUT sends every field", "PUT", "/api/todos/1", url.Values{"title": {"new"}, "done": {"false"}},
+			[]string{"title=new\n&amp;done=false", "old → <b>new</b>", "そのまま（同じ値を送った）"}},
+		{"the same PUT again changes nothing", "PUT", "/api/todos/1", url.Values{"title": {"new"}, "done": {"false"}},
+			[]string{"title=new", "そのまま（同じ値を送った）"}},
+		{"a bodyless PATCH flips done and leaves the title", "PATCH", "/api/todos/1", nil,
+			[]string{"（空。本文は送っていません）", "そのまま（送っていない）", "false → <b>true</b>", "変わった（サーバーが反対に切り替えた）"}},
+		{"PATCH with a title leaves done", "PATCH", "/api/todos/1", url.Values{"title": {"<b>"}},
+			[]string{"title=&lt;b&gt;", "new → <b>&lt;b&gt;</b>", "そのまま（送っていない）"}},
+		{"users", "PATCH", "/api/users/1", url.Values{"name": {"Ada"}, "email": {"a@x.dev"}},
+			[]string{"name=Ada\n&amp;email=a@x.dev", "（空） → <b>a@x.dev</b>", "そのまま（同じ値を送った）"}},
+	}
+	for _, st := range steps {
+		body := do(t, h, st.method, st.path, "s", st.form).Body.String()
+		for _, want := range st.want {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: missing %q in %s", st.name, want, body)
+			}
+		}
+		if st.name == "the same PUT again changes nothing" && strings.Contains(body, "変わった<") {
+			t.Errorf("%s: something is marked as changed: %s", st.name, body)
+		}
+	}
+	// A GET has no body, and a failed update has changed nothing.
+	if body := do(t, h, "GET", "/fragments/todos", "s", nil).Body.String(); strings.Contains(body, "Request body") {
+		t.Error("a GET should not show a request body")
+	}
+	if body := do(t, h, "PUT", "/api/todos/1", "s", url.Values{"title": {""}}).Body.String(); strings.Contains(body, "変わったもの") || !strings.Contains(body, "Request body") {
+		t.Errorf("a refused PUT should show what was sent and no changes: %s", body)
+	}
+}
+
 func TestDeleteTodoEmptyPrimary(t *testing.T) {
 	h := newTestServer()
 	do(t, h, "POST", "/api/todos", "s", url.Values{"title": {"task"}})

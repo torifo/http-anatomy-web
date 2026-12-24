@@ -11,7 +11,7 @@ HTMX の本質（任意の HTML 要素から GET 以外の HTTP メソッドを�
 **Acceptance Criteria:**
 - WHEN 学習者が新規追加フォームを送信する THE SYSTEM SHALL `POST /api/todos` を受け、新しい Todo 行の HTML 断片を返す
 - WHEN 学習者が Todo の完了ボタンを押す THE SYSTEM SHALL `PATCH /api/todos/{id}` を受け、完了状態を反転した行の HTML 断片を返す
-- WHEN 学習者が Todo の編集を確定する THE SYSTEM SHALL `PATCH /api/todos/{id}` を受け、更新後の行の HTML 断片を返す
+- WHEN 学習者が Todo の編集を確定する THE SYSTEM SHALL `PUT /api/todos/{id}` を受け、全部の項目を差し替えた行の HTML 断片を返す
 - WHEN 学習者が Todo の削除ボタンを押す THE SYSTEM SHALL `DELETE /api/todos/{id}` を受け、その行を取り除く（空または削除済み表現の）HTML 断片を返す
 - IF 指定 id の Todo がセッション内に存在しない THEN THE SYSTEM SHALL 404 を HTML 断片で返す
 
@@ -30,6 +30,8 @@ HTMX の本質（任意の HTML 要素から GET 以外の HTTP メソッドを�
 **Acceptance Criteria:**
 - WHEN いずれかの CRUD 操作が行われる THE SYSTEM SHALL 同一レスポンス内に `hx-swap-oob="true"` を付けたインスペクター断片を含め、右ペインを丸ごと差し替える
 - WHEN インスペクターが更新される THE SYSTEM SHALL リクエストの method / path / HTTP version / `Host` / `HX-Request` / `HX-Target` / `HX-Trigger` / `Content-Type` ヘッダを表示する
+- WHEN GET 以外のリクエストが飛ぶ THE SYSTEM SHALL 送った本文を表示する（無ければ「空」と書く）
+- WHEN PUT / PATCH で項目が更新される THE SYSTEM SHALL 項目ごとに前の値と今の値、変わったかどうか、本文で送ったかどうかを表示する
 - WHEN インスペクターが更新される THE SYSTEM SHALL レスポンスの status 行 / `Content-Type` / 主フラグメント本文（HTML エスケープ済み）を表示する
 - THE SYSTEM SHALL 主フラグメント文字列をレスポンス本文生成より前に捕捉し、インスペクター断片には主フラグメントのみを表示する（インスペクター自身の OOB ブロックは表示本文に含めない）
 - WHEN CRUD 操作が行われる THE SYSTEM SHALL 直近 10 件の交信履歴（method / path / status）をインスペクター内に新しい順で表示する

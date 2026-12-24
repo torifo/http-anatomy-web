@@ -4,6 +4,7 @@ package inspector
 
 import (
 	"net/http"
+	"strings"
 
 	"http-anatomy/internal/model"
 )
@@ -17,6 +18,10 @@ var shownHeaders = []string{
 	"HX-Trigger",
 	"Content-Type",
 }
+
+// shownFields lists the form fields surfaced as the request body, in the order
+// the forms send them.
+var shownFields = []string{"title", "done", "name", "email"}
 
 // respContentType is the content type every fragment response uses.
 const respContentType = "text/html; charset=utf-8"
@@ -34,7 +39,8 @@ var shownRespHeaders = []string{
 // BuildExchange captures one request/response for the inspector. body is
 // the primary swap fragment only; the inspector's own OOB block must never
 // be passed in, so the inspector never renders itself. respHeaders is the
-// response header set already written by the handler.
+// response header set already written by the handler, which has also parsed the
+// form.
 func BuildExchange(r *http.Request, body string, status int, respHeaders http.Header) model.Exchange {
 	var reqHeaders []model.Header
 	for _, name := range shownHeaders {
@@ -44,6 +50,12 @@ func BuildExchange(r *http.Request, body string, status int, respHeaders http.He
 		}
 		if v != "" {
 			reqHeaders = append(reqHeaders, model.Header{Name: name, Value: v})
+		}
+	}
+	var reqBody []string
+	for _, name := range shownFields {
+		if v, sent := r.PostForm[name]; sent {
+			reqBody = append(reqBody, name+"="+v[0])
 		}
 	}
 	var resHeaders []model.Header
@@ -57,6 +69,7 @@ func BuildExchange(r *http.Request, body string, status int, respHeaders http.He
 		Path:        r.URL.RequestURI(), // the query string is part of what was sent
 		Proto:       r.Proto,
 		ReqHeaders:  reqHeaders,
+		ReqBody:     strings.Join(reqBody, "\n&"),
 		Status:      status,
 		StatusText:  http.StatusText(status),
 		RespCType:   respContentType,

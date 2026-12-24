@@ -1,6 +1,7 @@
 package store
 
 import (
+	"reflect"
 	"strconv"
 	"testing"
 
@@ -19,15 +20,15 @@ func TestAddTodoMonotonicIDs(t *testing.T) {
 func TestToggleAndUpdateTodo(t *testing.T) {
 	s := New()
 	tdo := s.AddTodo("sess", "task")
-	got, ok := s.ToggleTodo("sess", tdo.ID)
-	if !ok || !got.Done {
-		t.Fatalf("toggle failed: ok=%v done=%v", ok, got.Done)
+	before, got, ok := s.ToggleTodo("sess", tdo.ID)
+	if !ok || before.Done || !got.Done {
+		t.Fatalf("toggle failed: ok=%v done=%v -> %v", ok, before.Done, got.Done)
 	}
-	got, ok = s.UpdateTodo("sess", tdo.ID, "renamed")
-	if !ok || got.Title != "renamed" {
-		t.Fatalf("update failed: ok=%v title=%q", ok, got.Title)
+	before, got, ok = s.UpdateTodo("sess", tdo.ID, "renamed")
+	if !ok || before.Title != "task" || got.Title != "renamed" {
+		t.Fatalf("update failed: ok=%v title=%q -> %q", ok, before.Title, got.Title)
 	}
-	if _, ok := s.ToggleTodo("sess", 999); ok {
+	if _, _, ok := s.ToggleTodo("sess", 999); ok {
 		t.Fatal("toggle on missing id should fail")
 	}
 }
@@ -62,16 +63,16 @@ func TestAddTodoUniqueRejectsDuplicate(t *testing.T) {
 func TestReplaceTodo(t *testing.T) {
 	s := New()
 	tdo := s.AddTodo("s", "old")
-	got, ok := s.ReplaceTodo("s", tdo.ID, "new", true)
-	if !ok || got.Title != "new" || !got.Done {
-		t.Fatalf("replace failed: %+v ok=%v", got, ok)
+	before, got, ok := s.ReplaceTodo("s", tdo.ID, "new", true)
+	if !ok || before != tdo || got.Title != "new" || !got.Done {
+		t.Fatalf("replace failed: %+v -> %+v ok=%v", before, got, ok)
 	}
 	// Idempotent: replacing again with the same values yields the same state.
-	again, _ := s.ReplaceTodo("s", tdo.ID, "new", true)
+	_, again, _ := s.ReplaceTodo("s", tdo.ID, "new", true)
 	if again != got {
 		t.Fatalf("replace should be idempotent: %+v vs %+v", again, got)
 	}
-	if _, ok := s.ReplaceTodo("s", 999, "x", false); ok {
+	if _, _, ok := s.ReplaceTodo("s", 999, "x", false); ok {
 		t.Fatal("replace on missing id should fail")
 	}
 }
@@ -98,9 +99,9 @@ func TestUserCRUD(t *testing.T) {
 	if err != nil || u.ID != 1 {
 		t.Fatalf("want id 1 got %d (%v)", u.ID, err)
 	}
-	got, ok := s.UpdateUser("sess", u.ID, "Ada L.", "ada.l@example.com")
-	if !ok || got.Name != "Ada L." || got.Email != "ada.l@example.com" {
-		t.Fatalf("update user failed: %+v ok=%v", got, ok)
+	before, got, ok := s.UpdateUser("sess", u.ID, "Ada L.", "ada.l@example.com")
+	if !ok || before != u || got.Name != "Ada L." || got.Email != "ada.l@example.com" {
+		t.Fatalf("update user failed: %+v -> %+v ok=%v", before, got, ok)
 	}
 	if !s.DeleteUser("sess", u.ID) {
 		t.Fatal("delete user should succeed")
@@ -150,12 +151,15 @@ func TestListsAreCapped(t *testing.T) {
 // Only the newest exchange is shown in full; the older ones are one line each.
 func TestOlderHistoryKeepsOneLine(t *testing.T) {
 	s := New()
-	full := model.Exchange{Method: "GET", Path: "/x", Status: 200, Body: "<ul>", ReqHeaders: []model.Header{{Name: "Host", Value: "h"}}, RespHeaders: []model.Header{{Name: "HX-Trigger", Value: "t"}}}
+	full := model.Exchange{Method: "PUT", Path: "/x", Status: 200, Body: "<ul>", ReqBody: "title=x", Changes: []model.Change{{Name: "title"}}, ReqHeaders: []model.Header{{Name: "Host", Value: "h"}}, RespHeaders: []model.Header{{Name: "HX-Trigger", Value: "t"}}}
 	s.AppendHistory("s", full)
 	s.AppendHistory("s", full)
 	h := s.History("s")
-	if h[0].Body == "" || h[1].Body != "" || h[1].ReqHeaders != nil || h[1].RespHeaders != nil || h[1].Path != "/x" {
-		t.Fatalf("only the newest should keep its body and headers: %+v", h)
+	if h[0].Body == "" || h[0].ReqBody == "" || h[0].Changes == nil {
+		t.Fatalf("the newest should be kept in full: %+v", h[0])
+	}
+	if line := (model.Exchange{Method: "PUT", Path: "/x", Status: 200}); !reflect.DeepEqual(h[1], line) {
+		t.Fatalf("the older one should keep only its line: %+v", h[1])
 	}
 }
 

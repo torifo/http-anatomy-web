@@ -61,11 +61,19 @@ type User struct {
 // model/exchange.go — インスペクター 1 行ぶんの交信記録
 type Header struct{ Name, Value string }
 
+// 更新の前と後の 1 項目。Sent は、本文にその項目があったか
+type Change struct {
+    Name, Before, After string
+    Sent                bool
+}
+
 type Exchange struct {
     Method      string   // "DELETE"
     Path        string   // "/api/todos/42"
     Proto       string   // "HTTP/1.1"
     ReqHeaders  []Header // Host, HX-Request, HX-Target, HX-Trigger, Content-Type
+    ReqBody     string   // 送った本文（読める形に戻したもの。画面のフォームにある項目だけ）
+    Changes     []Change // PUT / PATCH で項目がどう変わったか
     Status      int      // 200
     StatusText  string   // "OK"
     RespCType   string   // "text/html; charset=utf-8"
@@ -100,6 +108,7 @@ type Store struct {
 | GET | `/fragments/todos` | `todos.html` | inspector |
 | GET | `/fragments/users` | `users.html` | inspector |
 | POST | `/api/todos` | 追加された `todo-item.html` | 件数・inspector |
+| PUT | `/api/todos/{id}` | 全部の項目を差し替えた `todo-item.html` | 件数・inspector |
 | PATCH | `/api/todos/{id}` | 更新後 `todo-item.html` | 件数・inspector |
 | DELETE | `/api/todos/{id}` | 削除済み断片（空） | 件数・inspector |
 | POST | `/api/users` | 追加された `user-item.html` | inspector |
@@ -138,7 +147,7 @@ HTMX 属性の例:
 - **Unit (store)**: 採番の単調増加、Toggle/Update/Delete の整合、セッション分離（別 id が干渉しない）、History の 10 件 trim と新しい順。
 - **Unit (inspector)**: 選定ヘッダのみ抽出されること、status→StatusText 整形、Body にインスペクター自身が混入しないこと。
 - **Integration (web, httptest)**: 各エンドポイントが「主フラグメント + `hx-swap-oob` を含むインスペクター」を返すこと、初回 GET `/` が `Set-Cookie` すること、不在 id で 404 断片を返すこと、Cookie 引継ぎで状態が保持されること。
-- **手動**: Chrome / Safari / Firefox で 2 タブを開き、別セッションとして独立に CRUD できることを確認。
+- **手動**: Chrome / Safari / Firefox で、ふつうのウィンドウとシークレットウィンドウを開き、別セッションとして独立に CRUD できることを確認。
 
 ## Deployment
 - multi-stage `Dockerfile`: `golang:1.x` でビルド → `gcr.io/distroless/static`（または scratch）へ単一バイナリを配置。`PORT` 環境変数を尊重。

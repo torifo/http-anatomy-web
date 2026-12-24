@@ -96,32 +96,35 @@ func (s *Store) AddTodo(id, title string) model.Todo {
 	return t
 }
 
-// ToggleTodo flips Done and returns the updated todo.
-func (s *Store) ToggleTodo(id string, todoID int) (model.Todo, bool) {
+// ToggleTodo flips Done. Like the other updates, it returns the todo before and
+// after.
+func (s *Store) ToggleTodo(id string, todoID int) (before, after model.Todo, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess := s.ensure(id)
 	for i := range sess.Todos {
 		if sess.Todos[i].ID == todoID {
-			sess.Todos[i].Done = !sess.Todos[i].Done
-			return sess.Todos[i], true
+			before = sess.Todos[i]
+			sess.Todos[i].Done = !before.Done
+			return before, sess.Todos[i], true
 		}
 	}
-	return model.Todo{}, false
+	return before, after, false
 }
 
-// UpdateTodo replaces the title and returns the updated todo.
-func (s *Store) UpdateTodo(id string, todoID int, title string) (model.Todo, bool) {
+// UpdateTodo replaces the title.
+func (s *Store) UpdateTodo(id string, todoID int, title string) (before, after model.Todo, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess := s.ensure(id)
 	for i := range sess.Todos {
 		if sess.Todos[i].ID == todoID {
+			before = sess.Todos[i]
 			sess.Todos[i].Title = title
-			return sess.Todos[i], true
+			return before, sess.Todos[i], true
 		}
 	}
-	return model.Todo{}, false
+	return before, after, false
 }
 
 // AddTodoUnique appends a todo unless a todo with the same title already
@@ -146,18 +149,19 @@ func (s *Store) AddTodoUnique(id, title string) (model.Todo, error) {
 }
 
 // ReplaceTodo fully replaces a todo's fields (PUT semantics, idempotent).
-func (s *Store) ReplaceTodo(id string, todoID int, title string, done bool) (model.Todo, bool) {
+func (s *Store) ReplaceTodo(id string, todoID int, title string, done bool) (before, after model.Todo, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess := s.ensure(id)
 	for i := range sess.Todos {
 		if sess.Todos[i].ID == todoID {
+			before = sess.Todos[i]
 			sess.Todos[i].Title = title
 			sess.Todos[i].Done = done
-			return sess.Todos[i], true
+			return before, sess.Todos[i], true
 		}
 	}
-	return model.Todo{}, false
+	return before, after, false
 }
 
 // DeleteTodo removes a todo by id.
@@ -195,19 +199,20 @@ func (s *Store) AddUser(id, name, email string) (model.User, error) {
 	return u, nil
 }
 
-// UpdateUser replaces name/email and returns the updated user.
-func (s *Store) UpdateUser(id string, userID int, name, email string) (model.User, bool) {
+// UpdateUser replaces name/email.
+func (s *Store) UpdateUser(id string, userID int, name, email string) (before, after model.User, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess := s.ensure(id)
 	for i := range sess.Users {
 		if sess.Users[i].ID == userID {
+			before = sess.Users[i]
 			sess.Users[i].Name = name
 			sess.Users[i].Email = email
-			return sess.Users[i], true
+			return before, sess.Users[i], true
 		}
 	}
-	return model.User{}, false
+	return before, after, false
 }
 
 // DeleteUser removes a user by id.
@@ -242,14 +247,14 @@ func (s *Store) SeedIfEmpty(id string) {
 }
 
 // AppendHistory prepends an exchange (newest first) and trims to maxHistory.
-// Only the newest is ever shown in full, so the others drop body and headers.
+// Only the newest is ever shown in full, so the others keep just their line.
 func (s *Store) AppendHistory(id string, ex model.Exchange) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess := s.ensure(id)
 	if len(sess.History) > 0 {
 		last := &sess.History[0]
-		last.Body, last.ReqHeaders, last.RespHeaders = "", nil, nil
+		*last = model.Exchange{Method: last.Method, Path: last.Path, Status: last.Status}
 	}
 	sess.History = append([]model.Exchange{ex}, sess.History...)
 	if len(sess.History) > maxHistory {
