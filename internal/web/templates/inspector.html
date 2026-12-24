@@ -1,30 +1,39 @@
 {{define "inspector"}}<div id="http-inspector"{{if .OOB}} hx-swap-oob="true"{{end}}>
+  {{template "trip" .Current}}
   {{with .Current}}
-  <h2>最新の交信</h2>
   <div class="exchange">
     <div class="req">
-      <div class="sec-label">Request</div>
+      <h3 class="sec-label">Request — 送ったもの</h3>
       <div class="reqline"><span class="method m-{{.Method}}">{{.Method}}</span> {{.Path}} <span class="proto">{{.Proto}}</span></div>
       <pre>{{range .ReqHeaders}}{{.Name}}: {{.Value}}
 {{end}}</pre>
     </div>
     <div class="res">
-      <div class="sec-label">Response</div>
-      <div class="reqline"><span class="proto">{{.Proto}}</span> <span class="status {{if lt .Status 300}}ok{{else if lt .Status 400}}redir{{else}}err{{end}}">{{.Status}} {{.StatusText}}</span></div>
+      <h3 class="sec-label">Response — 返ってきたもの</h3>
+      <div class="reqline"><span class="proto">{{.Proto}}</span> <span class="status {{template "tone" .Status}}">{{.Status}} {{.StatusText}}</span></div>
       <pre>Content-Type: {{.RespCType}}
 {{range .RespHeaders}}{{.Name}}: {{.Value}}
 {{end}}</pre>
-      <div class="body-label">Response body — 返却 HTML 断片</div>
-      <pre class="body">{{.Body}}</pre>
+      <h4 class="sec-label">Response body — 返却 HTML 断片</h4>
+      <pre class="body" tabindex="0" role="region" aria-label="返却 HTML 断片">{{if .Body}}{{.Body}}{{else}}（空。HTML は返っていません）{{end}}</pre>
     </div>
   </div>
-  {{else}}
-  <h2>最新の交信</h2>
-  <p class="empty">左ペインで操作すると、実際に飛んだリクエストとサーバーの生レスポンスがここに表示されます。</p>
   {{end}}
-  <h2>交信履歴（直近10件）</h2>
+  {{if .History}}<h3>交信履歴（直近10件）</h3>
   <ol class="history">
-    {{range .History}}<li><span class="method m-{{.Method}}">{{.Method}}</span> <span class="path">{{.Path}}</span> <span class="status {{if lt .Status 300}}ok{{else if lt .Status 400}}redir{{else}}err{{end}}">{{.Status}}</span></li>
-    {{else}}<li class="empty">まだ交信はありません</li>{{end}}
-  </ol>
+    {{range .History}}<li><span class="method m-{{.Method}}">{{.Method}}</span> <span class="path">{{.Path}}</span> <span class="status {{template "tone" .Status}}">{{.Status}}</span></li>
+    {{end}}
+  </ol>{{end}}
 </div>{{end}}
+
+{{define "tone"}}{{if lt . 300}}ok{{else if lt . 400}}redir{{else}}err{{end}}{{end}}
+
+{{/* 最新の交信の 1 行目。行き（送信）と帰り（返事）の 2 本の線を信号が往復する。
+     nil は「まだ交信が無い」、Status 0 は「返事を待っている」（page.html の #waiting）。 */}}
+{{define "trip"}}<div class="trip{{if .}} {{if .Status}}{{template "tone" .Status}}{{else}}waiting{{end}}{{end}}">
+    <p class="go"><span class="way">送信</span>{{if .}}<span class="method m-{{.Method}}">{{.Method}}</span><span class="path">{{.Path}}</span>{{else}}<span class="hint">押すと、送った中身がここに出ます</span>{{end}}<i class="rail" aria-hidden="true"></i></p>
+    <p class="back"><span class="way">返事</span>{{if .}}{{if .Status}}<span class="status {{template "tone" .Status}}">{{.Status}} {{.StatusText}}</span>{{else}}<span class="status">待っています…</span>{{end}}{{else}}<span class="hint">サーバーから返った結果が出ます</span>{{end}}<i class="rail" aria-hidden="true"></i></p>
+    <span class="server" aria-hidden="true"><svg class="i"><use href="#i-server"/></svg>サーバー</span>
+    {{if .}}<a class="more" href="#look">中身<svg class="i" aria-hidden="true"><use href="#i-down"/></svg></a>
+    {{if not .Status}}<p class="lost" role="alert" hidden>サーバーから返事がありません。通信を確かめて、少し待ってからもう一度押してください。</p>{{end}}{{end}}
+  </div>{{end}}

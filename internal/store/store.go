@@ -3,17 +3,30 @@
 package store
 
 import (
+	"errors"
 	"strings"
 	"sync"
 
 	"http-anatomy/internal/model"
 )
 
-// maxHistory caps the inspector log kept per session.
-const maxHistory = 10
+// Anyone can open sessions and add rows, and all of it stays in memory, so
+// every collection has a cap.
+const (
+	maxSessions = 500
+	maxItems    = 30 // per list
+	maxHistory  = 10 // inspector log per session
+)
+
+// Why a row was not added.
+var (
+	ErrDuplicate = errors.New("duplicate")
+	ErrFull      = errors.New("list is full")
+)
 
 // Session is one visitor's isolated state.
 type Session struct {
+	used    uint64 // Store.clock at the last access
 	Todos   []model.Todo
 	Users   []model.User
 	History []model.Exchange // newest first, capped at maxHistory
@@ -27,6 +40,7 @@ type Session struct {
 type Store struct {
 	mu       sync.Mutex
 	sessions map[string]*Session
+	clock    uint64 // counts accesses
 }
 
 // New returns an empty Store.
@@ -34,14 +48,25 @@ func New() *Store {
 	return &Store{sessions: make(map[string]*Session)}
 }
 
-// ensure returns the session for id, creating it if absent.
-// Callers must hold s.mu.
+// ensure returns the session for id, creating it if absent. At the cap, the
+// session unused for the longest makes room. Callers must hold s.mu.
 func (s *Store) ensure(id string) *Session {
 	sess := s.sessions[id]
 	if sess == nil {
+		if len(s.sessions) >= maxSessions {
+			var idle string
+			for other := range s.sessions {
+				if idle == "" || s.sessions[other].used < s.sessions[idle].used {
+					idle = other
+				}
+			}
+			delete(s.sessions, idle)
+		}
 		sess = &Session{}
 		s.sessions[id] = sess
 	}
+	s.clock++
+	sess.used = s.clock
 	return sess
 }
 
@@ -100,20 +125,24 @@ func (s *Store) UpdateTodo(id string, todoID int, title string) (model.Todo, boo
 }
 
 // AddTodoUnique appends a todo unless a todo with the same title already
-// exists in the session (case-insensitive). ok is false on conflict.
-func (s *Store) AddTodoUnique(id, title string) (model.Todo, bool) {
+// exists in the session (case-insensitive, ErrDuplicate) or the list is full
+// (ErrFull).
+func (s *Store) AddTodoUnique(id, title string) (model.Todo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess := s.ensure(id)
 	for _, t := range sess.Todos {
 		if strings.EqualFold(t.Title, title) {
-			return model.Todo{}, false
+			return model.Todo{}, ErrDuplicate
 		}
+	}
+	if len(sess.Todos) >= maxItems {
+		return model.Todo{}, ErrFull
 	}
 	sess.todoSeq++
 	t := model.Todo{ID: sess.todoSeq, Title: title}
 	sess.Todos = append(sess.Todos, t)
-	return t, true
+	return t, nil
 }
 
 // ReplaceTodo fully replaces a todo's fields (PUT semantics, idempotent).
@@ -152,15 +181,18 @@ func (s *Store) Users(id string) []model.User {
 	return append([]model.User(nil), s.ensure(id).Users...)
 }
 
-// AddUser appends a user and returns it.
-func (s *Store) AddUser(id, name, email string) model.User {
+// AddUser appends a user and returns it, or ErrFull.
+func (s *Store) AddUser(id, name, email string) (model.User, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess := s.ensure(id)
+	if len(sess.Users) >= maxItems {
+		return model.User{}, ErrFull
+	}
 	sess.userSeq++
 	u := model.User{ID: sess.userSeq, Name: name, Email: email}
 	sess.Users = append(sess.Users, u)
-	return u
+	return u, nil
 }
 
 // UpdateUser replaces name/email and returns the updated user.
@@ -210,10 +242,15 @@ func (s *Store) SeedIfEmpty(id string) {
 }
 
 // AppendHistory prepends an exchange (newest first) and trims to maxHistory.
+// Only the newest is ever shown in full, so the others drop body and headers.
 func (s *Store) AppendHistory(id string, ex model.Exchange) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess := s.ensure(id)
+	if len(sess.History) > 0 {
+		last := &sess.History[0]
+		last.Body, last.ReqHeaders, last.RespHeaders = "", nil, nil
+	}
 	sess.History = append([]model.Exchange{ex}, sess.History...)
 	if len(sess.History) > maxHistory {
 		sess.History = sess.History[:maxHistory]

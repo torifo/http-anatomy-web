@@ -1,1 +1,1 @@
-{{define "error"}}<div class="error" role="alert">エラー {{.Code}}: {{.Message}}</div>{{end}}
+{{define "error"}}<div class="error" role="alert">エラー {{.Code}}：{{.Message}}{{if eq .Code 404}}<a href="/">ページを読み込み直す</a>{{end}}</div>{{end}}

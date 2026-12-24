@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"time"
 
 	"http-anatomy/internal/store"
 	"http-anatomy/internal/web"
@@ -17,7 +18,16 @@ func main() {
 		port = "8080"
 	}
 
-	handler := web.NewServer(store.New())
+	srv := &http.Server{
+		Addr:    ":" + port,
+		Handler: web.NewServer(store.New()),
+		// The path and some headers stay in the inspector log, so their size counts
+		// toward memory. net/http allows 4 KB on top of this.
+		MaxHeaderBytes: 4 << 10,
+		ReadTimeout:    15 * time.Second,
+		WriteTimeout:   15 * time.Second,
+		IdleTimeout:    2 * time.Minute, // longer than the proxy keeps idle connections
+	}
 
 	log.Printf("http-anatomy listening on:")
 	log.Printf("  local:   http://localhost:%s", port)
@@ -25,7 +35,7 @@ func main() {
 		log.Printf("  network: http://%s:%s", ip, port)
 	}
 
-	if err := http.ListenAndServe(":"+port, handler); err != nil {
+	if err := srv.ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}
 }

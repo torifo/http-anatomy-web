@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"net/http"
+	"strings"
 )
 
 const sessionCookie = "ha_session"
@@ -28,6 +29,7 @@ func sessionID(w http.ResponseWriter, r *http.Request) string {
 		Value:    id,
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   strings.HasPrefix(origin(r), "https:"),
 		SameSite: http.SameSiteLaxMode,
 	})
 	return id

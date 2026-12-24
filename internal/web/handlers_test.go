@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -87,7 +89,7 @@ func TestCreateTodoRequiresTitle(t *testing.T) {
 	if w.Code != 422 {
 		t.Fatalf("want 422 got %d", w.Code)
 	}
-	if !strings.Contains(w.Body.String(), "title is required") {
+	if !strings.Contains(w.Body.String(), msgNameRequired) {
 		t.Fatal("missing validation message")
 	}
 }
@@ -154,6 +156,31 @@ func TestThemeToggle(t *testing.T) {
 	}
 }
 
+// The toggle reloads the page, so its exchange has to survive the reload.
+func TestThemeToggleShowsUpAfterReload(t *testing.T) {
+	h := newTestServer()
+	do(t, h, "GET", "/theme/toggle", "s", nil)
+	body := do(t, h, "GET", "/", "s", nil).Body.String()
+	if !strings.Contains(body, "/theme/toggle") || !strings.Contains(body, "HX-Redirect: /") {
+		t.Fatal("reloaded page should show the theme toggle exchange")
+	}
+}
+
+func TestShareLinksUseRequestOrigin(t *testing.T) {
+	h := newTestServer()
+	r := httptest.NewRequest("GET", "/", nil)
+	r.Host = "demo.example"
+	r.Header.Set("X-Forwarded-Proto", "https")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if !strings.Contains(w.Body.String(), `content="https://demo.example/og.jpg"`) {
+		t.Fatal("og:image should be an absolute URL on the requested host")
+	}
+	if w := do(t, h, "GET", "/icon.svg", "", nil); w.Code != 200 || w.Header().Get("Content-Type") != "image/svg+xml" {
+		t.Fatalf("icon not served: %d %q", w.Code, w.Header().Get("Content-Type"))
+	}
+}
+
 func TestCreateTodoSetsToastTrigger(t *testing.T) {
 	h := newTestServer()
 	w := do(t, h, "POST", "/api/todos", "s", url.Values{"title": {"task"}})
@@ -174,7 +201,7 @@ func TestDuplicateTodoReturns409(t *testing.T) {
 	if w.Code != 409 {
 		t.Fatalf("want 409 got %d", w.Code)
 	}
-	if !strings.Contains(w.Body.String(), "already exists") {
+	if !strings.Contains(w.Body.String(), msgDuplicate) {
 		t.Fatal("missing conflict message")
 	}
 }
@@ -221,8 +248,88 @@ func TestMissingTodoReturns404(t *testing.T) {
 	if w.Code != 404 {
 		t.Fatalf("want 404 got %d", w.Code)
 	}
-	if !strings.Contains(w.Body.String(), "todo not found") {
+	if !strings.Contains(w.Body.String(), msgTodoGone) {
 		t.Fatal("missing 404 message")
+	}
+}
+
+// An error must land next to the control that failed, not replace its row.
+func TestErrorsKeepTheRow(t *testing.T) {
+	h := newTestServer()
+	do(t, h, "POST", "/api/todos", "s", url.Values{"title": {"task"}})
+	w := do(t, h, "PUT", "/api/todos/1", "s", url.Values{"title": {""}})
+	if w.Code != 422 {
+		t.Fatalf("want 422 got %d", w.Code)
+	}
+	if got := w.Header().Get("HX-Retarget"); got != "closest .slot" {
+		t.Fatalf("error should be retargeted next to the control: %q", got)
+	}
+	if got := w.Header().Get("HX-Reswap"); got != "beforeend" {
+		t.Fatalf("error should be appended, not swapped over the row: %q", got)
+	}
+	// Both places an error can come from carry the slot class.
+	page := do(t, h, "GET", "/fragments/todos", "s", nil).Body.String()
+	if !strings.Contains(page, `class="add slot"`) || !strings.Contains(page, `class="row slot"`) {
+		t.Fatal("form and row should both be error slots")
+	}
+}
+
+// Every todo change refreshes the counter above the list in the same response.
+func TestTodoChangesRefreshCount(t *testing.T) {
+	h := newTestServer()
+	steps := []struct {
+		method, path string
+		form         url.Values
+		want         string
+	}{
+		{"POST", "/api/todos", url.Values{"title": {"a"}}, "1 件中 0 完了"},
+		{"PATCH", "/api/todos/1", url.Values{}, "1 件中 1 完了"},
+		{"PUT", "/api/todos/1", url.Values{"title": {"b"}, "done": {"false"}}, "1 件中 0 完了"},
+		{"DELETE", "/api/todos/1", nil, "0 件中 0 完了"},
+	}
+	for _, st := range steps {
+		body := do(t, h, st.method, st.path, "s", st.form).Body.String()
+		if want := `<span id="todo-count" hx-swap-oob="true">` + st.want + `</span>`; !strings.Contains(body, want) {
+			t.Fatalf("%s %s should refresh the count to %q: %s", st.method, st.path, st.want, body)
+		}
+	}
+}
+
+// Long Japanese names are cut by characters, never in the middle of one.
+func TestLongNameKeepsWholeCharacters(t *testing.T) {
+	if in := strings.Repeat("あ", maxFieldLen); clip(in) != in {
+		t.Fatal("a name of exactly maxFieldLen characters should be kept")
+	}
+	if got, want := clip(strings.Repeat("あ", maxFieldLen+1)), strings.Repeat("あ", maxFieldLen); got != want {
+		t.Fatalf("want %d characters, got %d bytes", maxFieldLen, len(got))
+	}
+}
+
+// A short name inside a long run of blanks must not keep the blanks in memory.
+func TestClipLetsGoOfThePadding(t *testing.T) {
+	kept := make([]string, 100)
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	for i := range kept {
+		kept[i] = clip(strings.Repeat(" ", 100_000) + "x")
+	}
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	if grew := int64(after.HeapAlloc) - int64(before.HeapAlloc); grew > 1_000_000 {
+		t.Fatalf("100 one-letter names keep %d bytes", grew)
+	}
+	runtime.KeepAlive(kept)
+}
+
+func TestFormFromAnotherSiteKeepsTheSession(t *testing.T) {
+	r := httptest.NewRequest("POST", "/api/todos", strings.NewReader("title=x"))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Sec-Fetch-Site", "cross-site")
+	w := httptest.NewRecorder()
+	newTestServer().ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden || sessionFrom(w) != "" {
+		t.Fatalf("want 403 and no new session, got %d %q", w.Code, w.Header().Get("Set-Cookie"))
 	}
 }
 
@@ -262,6 +369,10 @@ func TestSearchAndFilterTodos(t *testing.T) {
 	if strings.Contains(body, "buy milk") || !strings.Contains(body, "write code") {
 		t.Fatalf("filter=active should hide done todo: %s", body)
 	}
+	// The inspector shows the query string that was sent.
+	if !strings.Contains(body, "/fragments/todos?filter=active") {
+		t.Fatalf("inspector should show the query string: %s", body)
+	}
 }
 
 func TestSessionIsolationAcrossCookies(t *testing.T) {
@@ -273,11 +384,63 @@ func TestSessionIsolationAcrossCookies(t *testing.T) {
 	}
 }
 
+func TestFullListAsksToDeleteFirst(t *testing.T) {
+	h := newTestServer()
+	for path, field := range map[string]string{"/api/todos": "title", "/api/users": "name"} {
+		var w *httptest.ResponseRecorder
+		for i := range 100 {
+			if w = do(t, h, "POST", path, "s", url.Values{field: {strconv.Itoa(i)}}); w.Code != 201 {
+				break
+			}
+		}
+		if w.Code != 409 || !strings.Contains(w.Body.String(), msgFull) {
+			t.Fatalf("%s: want 409 with a hint, got %d", path, w.Code)
+		}
+	}
+}
+
+// Requests are counted per address. The proxy sets X-Real-IP; what a client
+// writes into X-Forwarded-For must not start a new count.
+func TestTooManyRequests(t *testing.T) {
+	h := newTestServer()
+	get := func(ip, session string, n int) int {
+		r := httptest.NewRequest("GET", "/fragments/todos", nil)
+		r.Header.Set("X-Real-IP", ip)
+		r.Header.Set("X-Forwarded-For", strconv.Itoa(n))
+		r.Header.Set("Cookie", sessionCookie+"="+session)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	// One visitor keeps clicking.
+	for i := range maxPerMinute - newSessionCost + 1 {
+		if code := get("192.0.2.1", "s", i); code != 200 {
+			t.Fatalf("request %d: got %d", i, code)
+		}
+	}
+	if code := get("192.0.2.1", "s", -1); code != 429 {
+		t.Fatalf("want 429 got %d", code)
+	}
+	// Another address opens session after session, and runs out sooner.
+	for i := range maxPerMinute / newSessionCost {
+		if code := get("192.0.2.2", strconv.Itoa(i), i); code != 200 {
+			t.Fatalf("session %d: got %d", i, code)
+		}
+	}
+	if code := get("192.0.2.2", "one more", -1); code != 429 {
+		t.Fatalf("want 429 got %d", code)
+	}
+}
+
 func TestUserCRUDFlow(t *testing.T) {
 	h := newTestServer()
 	w := do(t, h, "POST", "/api/users", "s", url.Values{"name": {"Ada"}, "email": {"ada@x.dev"}})
 	if w.Code != 201 || !strings.Contains(w.Body.String(), "Ada") {
 		t.Fatalf("create user failed: %d %s", w.Code, w.Body.String())
+	}
+	// With two text fields, Enter only submits when the form has a submit button.
+	if !strings.Contains(w.Body.String(), `<button class="btn save"`) {
+		t.Fatal("user edit form needs a submit button")
 	}
 	w = do(t, h, "PATCH", "/api/users/1", "s", url.Values{"name": {"Ada L."}, "email": {"ada.l@x.dev"}})
 	if !strings.Contains(w.Body.String(), "Ada L.") {

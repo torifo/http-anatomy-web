@@ -11,7 +11,7 @@ type Header struct {
 // out-of-band block), so the inspector never renders itself recursively.
 type Exchange struct {
 	Method      string   // "DELETE"
-	Path        string   // "/api/todos/42"
+	Path        string   // "/api/todos/42", with the query string if any
 	Proto       string   // "HTTP/1.1"
 	ReqHeaders  []Header // Host, HX-Request, HX-Target, HX-Trigger, Content-Type
 	Status      int      // 200

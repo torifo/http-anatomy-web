@@ -2,283 +2,332 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <title>HTMX解剖室 — Webの裏側を解剖する</title>
-  <!-- 既定の htmx は 4xx/5xx を swap しない(エラー断片が画面に出ない)。
-       教材としてエラー応答も可視化するため、4xx/5xx も swap するよう上書きする。 -->
-  <meta name="htmx-config" content='{"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"[45]..","swap":true,"error":true}]}'>
+  <meta name="description" content="ボタンを押すと、どんな通信が飛び、何が返り、画面のどこが書き換わるのか。GET・POST・PUT・PATCH・DELETE と HTMX のしくみを、押しながら中身を開いて確かめる教材です。">
+  <meta name="color-scheme" content="{{.Theme}}">
+  <meta name="theme-color" content="{{if eq .Theme "light"}}#f4f6f9{{else}}#0d1219{{end}}">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="canonical" href="{{.Origin}}/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="HTMX解剖室 — Webの裏側を解剖する">
+  <meta property="og:description" content="ボタンを押すと、どんな通信が飛び、何が返り、画面のどこが書き換わるのか。押しながら中身を開いて確かめる教材です。">
+  <meta property="og:url" content="{{.Origin}}/">
+  <meta property="og:image" content="{{.Origin}}/og.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="HTMX解剖室 — ボタンを押すと飛ぶ通信の中身を、開いて見せる教材">
+  <meta name="twitter:card" content="summary_large_image">
+  <!-- 既定の htmx は 4xx を swap しない(エラー断片が画面に出ない)。
+       教材としてエラー応答も可視化するため、4xx も swap するよう上書きする。
+       5xx は中継サーバーのエラー頁のこともあるので swap せず、下の script が知らせる。429(押しすぎ)も同じ。
+       attributesToSettle は、消えるときの印(.htmx-swapping)が新しい行に写らないよう空にする。 -->
+  <meta name="htmx-config" content='{"timeout":15000,"defaultSettleDelay":60,"attributesToSettle":[],"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"429","swap":false,"error":true},{"code":"4..","swap":true,"error":true},{"code":"5..","swap":false,"error":true}]}'>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js" integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+" crossorigin="anonymous" defer onerror="document.documentElement.classList.add('no-htmx')"></script>
   <style>
+    /* Text colors (fg, muted, accent, req, res, redir, err) keep 4.5:1 on every surface; line is decoration only. */
     .theme-dark {
       --bg:#0a0e13; --bg-2:#0d1219; --panel:#121a23; --panel-2:#16202b;
-      --line:#212c38; --line-2:#2b3947; --fg:#e6edf4; --muted:#8090a0; --faint:#5d6b7b;
-      --accent:#3ae0c6; --accent-soft:rgba(58,224,198,.14); --accent-line:rgba(58,224,198,.35);
+      --line:#212c38; --edge:#3c4c5d; --fg:#e6edf4; --muted:#93a3b3;
+      --accent:#3ae0c6; --on-accent:#04120f; --accent-soft:rgba(58,224,198,.14);
       --req:#f2a85a; --res:#5cd08c; --err:#f47174; --redir:#f2c94c;
       --grid:rgba(255,255,255,.022); --glow:rgba(58,224,198,.07); --shadow:rgba(0,0,0,.45);
     }
     .theme-light {
       --bg:#eceff3; --bg-2:#f4f6f9; --panel:#ffffff; --panel-2:#f7f9fb;
-      --line:#dde3ea; --line-2:#cdd6df; --fg:#16202b; --muted:#586675; --faint:#8c98a5;
-      --accent:#0d9488; --accent-soft:rgba(13,148,136,.10); --accent-line:rgba(13,148,136,.35);
-      --req:#b45309; --res:#15803d; --err:#dc2626; --redir:#b7791f;
+      --line:#dde3ea; --edge:#b3bfcb; --fg:#16202b; --muted:#536170;
+      --accent:#0f766e; --on-accent:#ffffff; --accent-soft:rgba(15,118,110,.10);
+      --req:#b45309; --res:#166534; --err:#b91c1c; --redir:#854d0e;
       --grid:rgba(0,0,0,.028); --glow:rgba(13,148,136,.06); --shadow:rgba(15,30,50,.12);
     }
-    :root { --font-ui:'IBM Plex Sans',ui-sans-serif,system-ui,sans-serif; --font-mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace; }
+    :root {
+      --font-ui:'IBM Plex Sans',ui-sans-serif,system-ui,sans-serif; --font-mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+      --r:8px; --head:70px; --pad:22px;
+    }
     * { box-sizing:border-box; }
-    html { -webkit-text-size-adjust:100%; }
+    html { -webkit-text-size-adjust:100%; scroll-behavior:smooth; scroll-padding-top:calc(var(--head) + 8px); }
     body {
       margin:0; min-height:100vh; display:flex; flex-direction:column;
-      font:400 14px/1.55 var(--font-ui); letter-spacing:.005em;
+      font:400 15px/1.65 var(--font-ui); line-break:strict; overflow-wrap:anywhere;
       background:var(--bg); color:var(--fg); -webkit-font-smoothing:antialiased;
     }
     body::before {
-      content:""; position:fixed; inset:0; z-index:0; pointer-events:none;
+      content:""; position:fixed; inset:0; z-index:-1; pointer-events:none;
       background:
         radial-gradient(1100px 460px at 78% -8%, var(--glow), transparent 70%),
         linear-gradient(var(--grid) 1px, transparent 1px),
         linear-gradient(90deg, var(--grid) 1px, transparent 1px);
       background-size:100% 100%, 34px 34px, 34px 34px;
     }
-    header, .panes, #toasts { position:relative; z-index:1; }
+    h1, h2, h3, h4, p { margin:0; }
+    a { color:var(--accent); }
+    :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+    .i { flex:none; width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+    .skip { position:absolute; left:12px; top:-80px; z-index:60; padding:12px 16px; background:var(--accent); color:var(--on-accent); border-radius:var(--r); font-weight:600; }
+    .skip:focus { top:12px; }
+
+    /* Buttons — one height, one weight, one radius; two text sizes */
+    .btn, .seg button {
+      display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:46px; padding:0 14px;
+      background:var(--panel); color:var(--fg); border:1px solid var(--edge); border-radius:var(--r);
+      font:600 14px/1 var(--font-ui); white-space:nowrap; cursor:pointer; touch-action:manipulation;
+      transition:background-color .15s, border-color .15s, color .15s, opacity .15s, scale .15s;
+    }
+    .btn:active, .seg button:active { scale:.97; }
+    .btn.main { background:var(--accent); border-color:var(--accent); color:var(--on-accent); font-size:16px; }
+    .btn.htmx-request, .htmx-request .btn, .seg button.htmx-request { opacity:.6; cursor:progress; }
+    .seg { display:inline-flex; padding:3px; gap:2px; background:var(--panel); border:1px solid var(--line); border-radius:var(--r); }
+    .seg button { border-color:transparent; border-radius:4px; background:none; color:var(--muted); }
+    .seg button[aria-pressed=true] { background:var(--accent-soft); color:var(--accent); }
+
+    /* Inputs */
+    input {
+      appearance:none; min-width:0; height:46px; padding:0 12px; border:1px solid var(--edge); border-radius:var(--r);
+      background:var(--panel-2); color:var(--fg); font:400 16px var(--font-ui); transition:border-color .15s, background-color .15s;
+    }
+    input::placeholder { color:var(--muted); opacity:1; }
 
     /* Header — instrument label bar */
-    header {
-      padding:16px 22px 15px; border-bottom:1px solid var(--line);
-      background:linear-gradient(180deg, var(--bg-2), transparent);
-      -webkit-backdrop-filter:blur(6px); backdrop-filter:blur(6px); position:sticky; top:0;
-    }
-    .brand { display:flex; align-items:center; gap:10px; }
-    .dot { width:8px; height:8px; border-radius:50%; background:var(--accent); box-shadow:0 0 0 0 var(--accent-soft); animation:pulse 2.4s ease-out infinite; }
+    header { position:sticky; top:0; z-index:10; display:flex; align-items:center; gap:8px; padding:11px var(--pad); background:var(--bg-2); border-bottom:1px solid var(--line); }
+    header h1 { margin-right:auto; display:flex; align-items:center; gap:10px; font:600 16px/1.2 var(--font-mono); letter-spacing:.14em; white-space:nowrap; }
+    .dot { width:8px; height:8px; border-radius:50%; background:var(--accent); animation:pulse 2.4s ease-out infinite; }
     @keyframes pulse { 0%{box-shadow:0 0 0 0 var(--accent-soft);} 70%{box-shadow:0 0 0 7px transparent;} 100%{box-shadow:0 0 0 0 transparent;} }
-    header h1 {
-      margin:0; font:600 13px/1 var(--font-mono); letter-spacing:.22em; text-transform:uppercase;
-      color:var(--fg); display:flex; align-items:center; gap:10px;
-    }
-    .theme-toggle {
-      background:var(--panel-2); color:var(--muted); border:1px solid var(--line);
-      padding:7px 12px; border-radius:7px; cursor:pointer; font:500 11px/1 var(--font-mono);
-      letter-spacing:.08em; text-transform:uppercase; transition:.15s;
-    }
-    .theme-toggle:hover { border-color:var(--accent-line); color:var(--fg); }
-    header p { margin:9px 0 0; color:var(--muted); font-size:12.5px; white-space:nowrap; }
 
-    /* Panes */
-    .panes { display:grid; grid-template-columns:1fr 1fr; gap:1px; background:var(--line); flex:1; }
-    .pane { background:var(--bg); padding:22px 22px 28px; overflow:auto; }
-    .pane.right { background:var(--bg-2); }
-    .kicker { font:500 10.5px/1 var(--font-mono); letter-spacing:.2em; text-transform:uppercase; color:var(--faint); margin-bottom:14px; }
-    .pane h2 { margin:0 0 14px; font:600 12px/1 var(--font-mono); letter-spacing:.14em; text-transform:uppercase; color:var(--muted); }
+    main { flex:1; display:flex; flex-direction:column; outline:none; }
+    .lead { padding:18px var(--pad); }
+    .lead, .hint, .empty, .error, .lost, .no-htmx-note { word-break:keep-all; } /* break at 、。 and <wbr>, not inside words */
+    .no-htmx-note { display:none; margin:0 var(--pad) 18px; }
+    .no-htmx .no-htmx-note { display:block; }
 
-    /* Tabs — segmented control */
-    .tabs { display:inline-flex; padding:3px; gap:2px; margin-bottom:18px; background:var(--panel); border:1px solid var(--line); border-radius:9px; }
-    .tabs button {
-      background:transparent; color:var(--muted); border:0; padding:7px 16px; border-radius:6px;
-      cursor:pointer; font:500 12.5px var(--font-ui); transition:.15s;
-    }
-    .tabs button:hover { color:var(--fg); }
-    .tabs button:focus-visible { outline:2px solid var(--accent-line); outline-offset:1px; }
+    /* Panes — the right one stays in view while the left list grows */
+    .panes { flex:1; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); border-top:1px solid var(--line); background:linear-gradient(90deg, var(--bg) 50%, var(--line) 50%, var(--line) calc(50% + 1px), var(--bg-2) 0); }
+    .pane { padding:20px var(--pad) 28px; }
+    .pane.right { position:sticky; top:var(--head); align-self:start; max-height:calc(100vh - var(--head)); overflow:auto; margin-left:1px; background:var(--bg-2); }
+    .pane h2 { display:flex; align-items:baseline; gap:10px; margin-bottom:14px; font:600 16px/1.4 var(--font-ui); }
+    .pane h2 .no { font:600 14px/1 var(--font-mono); color:var(--accent); }
+    .pane h3 { font:600 14px/1.4 var(--font-ui); color:var(--muted); }
 
-    /* Inputs & buttons */
-    input {
-      background:var(--panel-2); border:1px solid var(--line); color:var(--fg);
-      padding:0 12px; height:38px; border-radius:8px; font:400 13.5px var(--font-ui); transition:.15s;
-    }
-    input::placeholder { color:var(--faint); }
-    input:focus { outline:none; border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft); }
-    button { font:inherit; }
-    .btn, .add button, .row button, .filter {
-      display:inline-flex; align-items:center; justify-content:center; gap:6px;
-      background:var(--panel); color:var(--fg); border:1px solid var(--line);
-      height:38px; padding:0 14px; border-radius:8px; cursor:pointer; font:500 12.5px var(--font-ui); transition:.15s;
-    }
-    .row button { height:32px; padding:0 11px; }
-    .add button { background:var(--accent); color:#04120f; border-color:transparent; font-weight:600; }
-    .theme-light .add button { color:#fff; }
-    .add button:hover { filter:brightness(1.08); }
-    .row button:hover, .filter:hover { border-color:var(--accent-line); }
-    button:focus-visible, .filter:focus-visible { outline:2px solid var(--accent-line); outline-offset:1px; }
-
-    form.add { display:flex; gap:8px; margin-bottom:18px; }
-    form.add input { flex:1; }
+    /* Forms & toolbar */
+    #resource-pane > .seg { margin-bottom:14px; }
+    .add, .toolbar { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
+    .add input { flex:99 1 140px; }
+    .add .btn { flex:1 0 auto; } /* fills the line only when it wraps onto its own */
+    .toolbar { align-items:center; }
+    .toolbar input { flex:1 1 180px; }
+    .summary { margin-bottom:10px; color:var(--muted); font-size:14px; }
 
     /* List rows — cards */
-    ul.list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:9px; }
-    li.row {
-      display:flex; align-items:center; gap:9px; background:var(--panel); border:1px solid var(--line);
-      border-radius:10px; padding:9px 11px; transition:border-color .15s, transform .15s, box-shadow .15s;
-    }
-    li.row:hover { border-color:var(--line-2); box-shadow:0 4px 14px var(--shadow); }
-    li.row.done { opacity:.72; }
-    li.row.done input.edit { text-decoration:line-through; color:var(--muted); }
-    li.row .title { flex:1; }
-    li.row input.edit { flex:1; height:32px; background:transparent; border-color:transparent; padding:0 8px; }
-    li.row input.edit:hover { border-color:var(--line); }
-    li.row input.edit:focus { background:var(--panel-2); border-color:var(--accent); }
-    li.row form { flex:1; display:flex; gap:6px; }
-    .toggle-btn { color:var(--accent); }
+    .list { display:flex; flex-direction:column; gap:10px; margin:0; padding:0; list-style:none; }
+    .row { display:flex; flex-wrap:wrap; align-items:flex-start; gap:8px; padding:8px; background:var(--panel); border:1px solid var(--line); border-radius:10px; }
+    .row form { flex:1; min-width:0; display:flex; flex-wrap:wrap; gap:8px; }
+    .row form input { flex:1 1 140px; padding:0 6px; text-overflow:ellipsis; scroll-margin-bottom:64px; background:none; border-color:transparent; border-bottom:1px dashed var(--edge); border-radius:4px 4px 0 0; }
+    .row form input:focus { background:var(--panel-2); border-color:var(--accent); }
+    .row.done input { color:var(--muted); text-decoration:line-through; }
+    .check { width:46px; padding:0; color:var(--muted); }
+    .check .i { opacity:0; transition:opacity .15s; }   /* 終わっていないときは空の枠。かざすと薄い印が出る */
+    .check[aria-pressed=true] { background:var(--accent-soft); border-color:var(--accent); color:var(--accent); }
+    .check[aria-pressed=true] .i { opacity:1; stroke-width:3; }
+    /* Save shows up while editing, and stays while an edit is unsent */
+    .save { display:none; }
+    .row form:focus-within .save { display:inline-flex; }
+    .row form:has(:user-valid) .save { display:inline-flex; }
+    .empty { padding:14px; color:var(--muted); border:1px dashed var(--edge); border-radius:10px; }
+    .empty:not(:only-child) { display:none; }
+    .error { flex:1 0 100%; }
+    .error, .no-htmx-note { padding:10px 12px; color:var(--err); background:var(--panel); border:1px solid var(--err); border-radius:var(--r); }
+    .error a { display:inline-block; margin:-10px 0 -10px .5em; padding:10px 0; color:inherit; }
 
-    /* Toolbar / filters / summary */
-    .toolbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
-    .toolbar input[name=q] { flex:1; min-width:140px; }
-    .filters { display:inline-flex; padding:3px; gap:2px; background:var(--panel); border:1px solid var(--line); border-radius:9px; }
-    .filters .filter { height:30px; padding:0 12px; background:transparent; border:0; color:var(--muted); border-radius:6px; }
-    .filters .filter:hover { color:var(--fg); }
-    .filter.active { color:var(--accent); background:var(--accent-soft); }
-    .summary { color:var(--muted); font:400 12px var(--font-mono); letter-spacing:.02em; margin-bottom:12px; list-style:none; }
+    /* Round trip — request out on the upper rail, response back on the lower one */
+    .trip { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:4px 14px; margin-bottom:14px; padding:10px 14px; background:var(--panel); border:1px solid var(--line); border-radius:10px; }
+    .trip p { grid-column:1; display:flex; align-items:center; gap:8px; min-width:0; min-height:28px; }
+    .trip .way { flex:none; font:600 13px/1 var(--font-ui); }
+    .trip .go { color:var(--req); }
+    .trip .back { color:var(--muted); }
+    .trip.ok .back { color:var(--res); } .trip.redir .back { color:var(--redir); } .trip:is(.err,.gone) .back { color:var(--err); }
+    .trip .path, .trip .hint { min-width:0; color:var(--fg); }
+    .trip .path, .history .path { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:400 14px/1.5 var(--font-mono); }
+    .trip .hint { color:var(--muted); font-size:14px; line-height:1.4; }
+    .rail { --wire:color-mix(in srgb, currentColor 50%, transparent); position:relative; flex:1 1 24px; min-width:24px; height:2px; background:var(--wire); container-type:inline-size; }
+    .rail::before { content:""; position:absolute; top:-3px; right:0; width:8px; height:8px; border:solid var(--wire); border-width:2px 2px 0 0; rotate:45deg; }
+    .back .rail::before { right:auto; left:0; rotate:-135deg; }
+    .rail::after { content:""; position:absolute; top:-4px; left:0; width:10px; height:10px; border-radius:50%; background:currentColor; box-shadow:0 0 12px 1px currentColor; opacity:0; }
+    .server { grid-area:1 / 2 / 3 / 3; display:grid; justify-items:center; gap:2px; color:var(--muted); font:400 12px/1.2 var(--font-ui); }
+    .trip .more { display:none; }
+    .trip .lost { grid-column:1 / -1; color:var(--err); }
+    .trip .lost[hidden] { display:none; }
+    .trip.gone ~ .exchange { display:none; }
+    .trip.gone .back .rail { height:0; background:none; border-top:2px dashed var(--wire); } /* nothing came back */
+    .trip.gone .back .rail::before { content:none; }
+    .trip.waiting ~ .exchange { opacity:.5; transition:opacity .2s .2s; }
+
+    /* The signal: out, touch the server, back */
+    .trip:is(.ok,.redir,.err,.waiting) .go .rail::after { animation:go .3s ease-in-out; }
+    .trip:is(.ok,.redir,.err) .server { animation:touch .35s .24s ease-out; }
+    .trip:is(.ok,.redir,.err) .back .rail::after { animation:back .3s .36s ease-in-out; }
+    .trip.waiting .server { animation:touch 1s .3s ease-out infinite; }
+    @keyframes go { from { opacity:1; translate:0; } to { opacity:1; translate:calc(100cqw - 10px); } }
+    @keyframes back { from { opacity:1; translate:calc(100cqw - 10px); } to { opacity:1; translate:0; } }
+    @keyframes touch { 40% { scale:1.12; color:var(--accent); } }
 
     /* Inspector */
-    .inspector .exchange { border:1px solid var(--line); border-radius:11px; margin-bottom:18px; overflow:hidden; background:var(--panel); box-shadow:0 6px 20px var(--shadow); }
-    .inspector .sec-label { font:600 10px/1 var(--font-mono); letter-spacing:.2em; text-transform:uppercase; color:var(--faint); margin-bottom:6px; }
-    .inspector .req, .inspector .res { padding:13px 15px; }
-    .inspector .req { border-left:3px solid var(--req); background:linear-gradient(90deg, color-mix(in srgb, var(--req) 7%, transparent), transparent 40%); border-bottom:1px solid var(--line); }
-    .inspector .res { border-left:3px solid var(--res); background:linear-gradient(90deg, color-mix(in srgb, var(--res) 7%, transparent), transparent 40%); }
-    .inspector .reqline { font:600 13px/1.4 var(--font-mono); color:var(--fg); display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-    .inspector pre { margin:8px 0 0; white-space:pre-wrap; word-break:break-word; font:400 12px/1.65 var(--font-mono); color:var(--muted); }
-    .inspector .body-label { margin-top:12px; font:600 10px/1 var(--font-mono); letter-spacing:.18em; text-transform:uppercase; color:var(--faint); }
-    .inspector pre.body { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:11px; color:var(--accent); margin-top:7px; max-height:280px; overflow:auto; }
-    .inspector .empty { color:var(--muted); font-size:13px; padding:14px; border:1px dashed var(--line); border-radius:10px; }
-    .inspector ol.history { margin:8px 0 0; padding:0; list-style:none; display:flex; flex-direction:column; gap:5px; }
-    .inspector ol.history li { display:flex; align-items:center; gap:9px; font:400 12px var(--font-mono); color:var(--muted); padding:6px 9px; border:1px solid var(--line); border-radius:7px; background:var(--panel); }
-    .inspector ol.history li.empty { border-style:dashed; }
+    .exchange { margin-bottom:18px; overflow:hidden; background:var(--panel); border:1px solid var(--line); border-radius:10px; }
+    .exchange > div { padding:14px; }
+    .exchange .res { border-top:1px solid var(--line); }
+    .sec-label { margin-bottom:8px; font:600 13px/1.4 var(--font-ui); }
+    .req h3.sec-label { color:var(--req); }
+    .res h3.sec-label { color:var(--res); }
+    .trip.err ~ .exchange .res h3.sec-label { color:var(--err); }
+    .res h4.sec-label { margin:14px 0 8px; color:var(--muted); }
+    .reqline { font:600 14px/1.8 var(--font-mono); }
+    .reqline .method, .reqline .status { display:inline-block; }
+    pre { margin:8px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; font:400 13px/1.65 var(--font-mono); color:var(--muted); }
+    pre.body { margin:0; padding:11px; max-height:300px; overflow:auto; overscroll-behavior-x:none; color:var(--accent); background:var(--bg); border:1px solid var(--line); border-radius:var(--r); }
+    .history { display:flex; flex-direction:column; gap:6px; margin:10px 0 0; padding:0; list-style:none; }
+    .history li { display:flex; align-items:center; gap:9px; padding:6px 10px; background:var(--panel); border:1px solid var(--line); border-radius:var(--r); }
+    .history .path { flex:1; min-width:0; color:var(--muted); font-size:13px; }
 
     /* Method badges & status pills */
-    .method { font:600 10.5px/1 var(--font-mono); letter-spacing:.06em; padding:4px 7px; border-radius:5px; color:#fff; background:var(--muted); }
-    .m-GET{background:#3b82f6;} .m-POST{background:#22a06b;} .m-PUT{background:#d97706;}
-    .m-PATCH{background:#8b5cf6;} .m-DELETE{background:#dc2626;}
-    .status { font:600 11px/1 var(--font-mono); padding:4px 8px; border-radius:5px; }
-    .status.ok { color:var(--res); background:color-mix(in srgb,var(--res) 16%, transparent); }
-    .status.redir { color:var(--redir); background:color-mix(in srgb,var(--redir) 16%, transparent); }
-    .status.err { color:var(--err); background:color-mix(in srgb,var(--err) 16%, transparent); }
-    .history .path { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .method { flex:none; padding:5px 7px; border-radius:5px; font:600 12px/1 var(--font-mono); letter-spacing:.04em; color:#fff; background:#475569; }
+    .m-GET{background:#2563eb;} .m-POST{background:#15803d;} .m-PUT{background:#b45309;}
+    .m-PATCH{background:#7c3aed;} .m-DELETE{background:#dc2626;}
+    .status { flex:none; padding:5px 8px; border-radius:5px; font:600 13px/1 var(--font-mono); color:var(--muted); background:var(--panel-2); }
+    .status.ok { color:var(--res); background:color-mix(in srgb,var(--res) 14%, transparent); }
+    .status.redir { color:var(--redir); background:color-mix(in srgb,var(--redir) 14%, transparent); }
+    .status.err { color:var(--err); background:color-mix(in srgb,var(--err) 14%, transparent); }
 
-    .error { background:color-mix(in srgb,var(--err) 12%, var(--panel)); border:1px solid var(--err); color:var(--err); border-radius:10px; padding:10px 12px; font:500 13px var(--font-ui); }
-
-    /* Spinner & indicators */
-    .spinner { display:inline-block; width:13px; height:13px; border:2px solid var(--line-2); border-top-color:var(--accent); border-radius:50%; vertical-align:middle; animation:spin .6s linear infinite; }
-    @keyframes spin { to { transform:rotate(360deg); } }
-    .htmx-indicator { opacity:0; transition:opacity 150ms; }
-    .htmx-request .htmx-indicator, .htmx-request.htmx-indicator { opacity:1; }
-
-    /* Swap settle animations */
-    @keyframes settle { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }
-    .htmx-added { animation:settle .26s ease-out; }
-    @keyframes flash { 0%{box-shadow:0 0 0 1px var(--accent) inset;} 100%{box-shadow:0 0 0 1px transparent inset;} }
-    #http-inspector.htmx-added .exchange { animation:flash .6s ease-out; }
+    /* What was swapped lights up: htmx marks new nodes with .htmx-added for one settle delay, then the glow fades */
+    .row, #resource-pane, #todo-results, #todo-count, .trip { outline:2px solid transparent; outline-offset:1px; transition:outline-color 1.2s ease-out, opacity .2s, scale .2s; }
+    #resource-pane, #todo-results, #todo-count { outline-offset:5px; border-radius:4px; }
+    #todo-count { outline-offset:3px; }
+    .row.htmx-added, #resource-pane.htmx-added, #todo-results.htmx-added, #todo-count.htmx-added, #http-inspector.htmx-added .trip { outline-color:var(--accent); transition:none; }
+    .row.htmx-swapping { opacity:0; scale:.98; }
 
     /* Toasts */
-    #toasts { position:fixed; right:18px; bottom:18px; display:flex; flex-direction:column; gap:9px; z-index:50; }
-    .toast { display:flex; align-items:center; gap:9px; background:var(--panel); border:1px solid var(--line); border-left:3px solid var(--accent); color:var(--fg); padding:11px 15px; border-radius:9px; box-shadow:0 8px 28px var(--shadow); font:500 13px var(--font-ui); animation:toast-in .22s ease-out; }
+    #toasts { position:fixed; right:calc(50% + 18px); bottom:18px; z-index:20; display:flex; flex-direction:column; align-items:flex-end; gap:9px; pointer-events:none; }
+    .toast { display:flex; align-items:center; gap:9px; padding:11px 15px; background:var(--panel); border:1px solid var(--accent); border-radius:var(--r); box-shadow:0 8px 28px var(--shadow); font-weight:600; animation:toast-in .22s ease-out; }
     .toast::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--accent); }
-    @keyframes toast-in { from { opacity:0; transform:translateX(12px); } to { opacity:1; transform:none; } }
+    @keyframes toast-in { from { opacity:0; translate:12px 0; } }
 
-    /* Help button & modal (CSS-only, no client state) */
-    .header-actions { margin-left:auto; display:flex; align-items:center; gap:8px; }
-    .help-btn { width:32px; height:32px; display:inline-flex; align-items:center; justify-content:center; background:var(--panel-2); color:var(--muted); border:1px solid var(--line); border-radius:50%; cursor:pointer; font:600 14px/1 var(--font-mono); transition:.15s; user-select:none; }
-    .help-btn:hover { border-color:var(--accent-line); color:var(--accent); }
-    .help-btn:focus-visible { outline:2px solid var(--accent-line); outline-offset:2px; }
-    .modal-toggle { position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; }
-    .modal { display:none; position:fixed; inset:0; z-index:100; align-items:center; justify-content:center; padding:20px; }
-    #help-toggle:checked ~ .modal { display:flex; }
-    .modal-backdrop { position:absolute; inset:0; background:rgba(3,7,12,.62); -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px); }
-    .modal-dialog { position:relative; width:100%; max-width:580px; max-height:86vh; overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:16px; box-shadow:0 24px 70px var(--shadow); animation:modal-in .22s ease-out; }
-    @keyframes modal-in { from { opacity:0; transform:translateY(12px) scale(.985); } to { opacity:1; transform:none; } }
-    .modal-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; padding:20px 22px 14px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--panel); }
-    .modal-title { margin:4px 0 0; font:700 18px var(--font-ui); }
-    .modal-close { flex:none; width:32px; height:32px; display:inline-flex; align-items:center; justify-content:center; border:1px solid var(--line); border-radius:8px; cursor:pointer; color:var(--muted); font-size:20px; line-height:1; transition:.15s; }
-    .modal-close:hover { border-color:var(--err); color:var(--err); }
-    .modal-body { padding:18px 22px 24px; }
-    .modal-body p { margin:0 0 16px; }
-    .g-note { display:block; margin-top:8px; color:var(--muted); font-size:13px; }
-    .guide-steps { list-style:none; margin:0 0 18px; padding:0; display:flex; flex-direction:column; gap:10px; }
-    .guide-steps li { display:flex; align-items:flex-start; gap:11px; background:var(--panel-2); border:1px solid var(--line); border-radius:10px; padding:11px 13px; font-size:13.5px; line-height:1.55; }
-    .guide-steps li > span:last-child { flex:1; }
-    .guide-steps .method, .guide-steps .status, .legend .method, .legend .status { flex:none; margin-top:1px; }
-    .modal-body code { font:500 12px var(--font-mono); background:var(--bg); border:1px solid var(--line); border-radius:4px; padding:1px 5px; color:var(--accent); }
-    .legend { display:flex; flex-wrap:wrap; gap:18px; padding-top:14px; border-top:1px solid var(--line); }
-    .legend-group { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
-    .g-label { font:600 10px/1 var(--font-mono); letter-spacing:.16em; text-transform:uppercase; color:var(--faint); margin-right:2px; }
+    /* Guide (popover: opens, closes on Esc and outside press without script) */
+    #guide { width:min(620px, 100% - 24px); max-height:min(86vh, 100% - 24px); margin:auto; padding:0; overflow:auto; overscroll-behavior:contain; color:var(--fg); background:var(--panel); border:1px solid var(--line); border-radius:14px; box-shadow:0 24px 70px var(--shadow); opacity:0; translate:0 12px; transition:opacity .2s ease-out, translate .2s ease-out, overlay .2s allow-discrete, display .2s allow-discrete; }
+    #guide:popover-open { opacity:1; translate:0; }
+    @starting-style { #guide:popover-open { opacity:0; translate:0 12px; } }
+    #guide::backdrop { background:rgba(3,7,12,.62); }
+    .guide-head { position:sticky; top:0; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 14px 12px 20px; background:var(--panel); border-bottom:1px solid var(--line); }
+    .guide-head h2 { font:600 18px/1.4 var(--font-ui); }
+    .guide-body { padding:18px 20px 22px; }
+    .guide-steps { display:flex; flex-direction:column; gap:10px; margin:16px 0; padding:0; list-style:none; }
+    .guide-steps li { display:grid; grid-template-columns:64px 1fr; align-items:start; gap:12px; padding:11px 13px; background:var(--panel-2); border:1px solid var(--line); border-radius:10px; }
+    .guide-steps li > :first-child { justify-self:start; margin-top:2px; }
+    #guide code { padding:1px 5px; white-space:nowrap; font:400 13px var(--font-mono); color:var(--accent); background:var(--bg); border:1px solid var(--line); border-radius:4px; }
+    .legend { display:flex; flex-wrap:wrap; gap:14px 22px; padding-top:16px; border-top:1px solid var(--line); }
+    .legend-group { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+    .legend b { font-size:13px; font-weight:600; color:var(--muted); }
+
+    /* Hover only where a pointer can hover: after a tap it would stick and look like a pressed state */
+    @media (hover:hover) {
+      .btn:hover, input:hover { border-color:var(--accent); }
+      .btn.main:hover { filter:brightness(1.08); }
+      .seg button[aria-pressed=false]:hover { color:var(--fg); }
+      .row form input:hover { background:var(--panel-2); border-color:var(--accent); }
+      .check:hover .i { opacity:.6; }
+    }
 
     /* Page-load reveal */
-    @keyframes rise { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:none; } }
-    .pane.left { animation:rise .4s ease-out both; }
-    .pane.right { animation:rise .4s .08s ease-out both; }
+    @keyframes rise { from { opacity:0; translate:0 10px; } }
+    .pane { animation:rise .35s ease-out; }
 
     /* Scrollbars */
-    .pane::-webkit-scrollbar, pre::-webkit-scrollbar { width:10px; height:10px; }
-    .pane::-webkit-scrollbar-thumb, pre::-webkit-scrollbar-thumb { background:var(--line-2); border-radius:6px; border:2px solid var(--bg); }
+    .pane, pre, #guide { scrollbar-color:var(--edge) transparent; }
 
-    @media (max-width:760px) { .panes { grid-template-columns:1fr; } header p { display:none; } }
-    @media (prefers-reduced-motion:reduce) { *,*::before { animation:none !important; } }
+    @media (max-width:900px) { .row { padding:6px; gap:6px; } .row > .btn { padding:0 8px; } }
+    /* One column: the latest round trip rides at the bottom edge until its own place scrolls in */
+    @media (max-width:760px) {
+      :root { --pad:16px; }
+      html { scroll-padding-bottom:104px; }
+      header h1 { letter-spacing:.06em; }
+      .lead { padding-block:14px; }
+      .panes { display:block; padding-bottom:28px; background:var(--bg); }
+      .pane.right, #http-inspector { display:contents; }
+      .pane.right > h2 { margin:0; padding:22px var(--pad) 14px; border-top:1px solid var(--line); }
+      .trip { position:sticky; bottom:0; z-index:5; margin-bottom:14px; padding:10px var(--pad); border-width:1px 0; border-radius:0; outline-offset:-2px; box-shadow:0 -10px 24px var(--shadow); }
+      .exchange, #http-inspector > h3, .history { margin-inline:var(--pad); }
+      .server { display:none; }
+      .trip .more { grid-area:1 / 2 / 3 / 3; display:grid; place-content:center; justify-items:center; min-width:46px; min-height:56px; font:600 14px/1.3 var(--font-ui); text-decoration:none; }
+      .trip.gone .more { display:none; }
+      #toasts { right:var(--pad); top:calc(var(--head) + 8px); bottom:auto; }
+    }
+    @media (max-height:480px) { header { position:static; } :root { --head:0px; } }
+    @media (prefers-reduced-motion:reduce) {
+      html { scroll-behavior:auto; }
+      *, *::before, *::after { animation:none !important; }
+      .btn:active, .seg button:active, .row.htmx-swapping { scale:1; }
+      #guide { translate:none; }
+    }
   </style>
 </head>
 <body class="theme-{{.Theme}}">
+  <a class="skip" href="#main">本文へ</a>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v13M6.5 12.5L12 18l5.5-5.5"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><path d="M5 4h14a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM5 13h14a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zM8 7.5h.01M8 16.5h.01"/></symbol>
+    <symbol id="i-reload" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.2-5.1M19 4v4h-4"/></symbol>
+  </svg>
   <header>
-    <h1><span class="dot" aria-hidden="true"></span>HTMX解剖室<span id="global-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
-      <span class="header-actions">
-        <label for="help-toggle" class="help-btn" title="使い方ガイド" role="button" tabindex="0">?</label>
-        <button class="theme-toggle" hx-get="/theme/toggle" title="テーマ切替 (Cookie + HX-Redirect)">テーマ切替</button>
-      </span>
-    </h1>
-    <p>Webの裏側を解剖する。HTMLだけで画面の複数箇所を完全同期するHATEOAS体感教材。</p>
+    <h1><span class="dot" aria-hidden="true"></span>HTMX解剖室</h1>
+    <button class="btn" type="button" popovertarget="guide">使い方</button>
+    <button class="btn" type="button" id="theme" hx-get="/theme/toggle" title="テーマ切替 (Cookie + HX-Redirect)">{{if eq .Theme "light"}}暗くする{{else}}明るくする{{end}}</button>
   </header>
-  <div class="panes" hx-indicator="#global-spinner">
-    <section class="pane left">
-      <div class="kicker">01 — リソース操作</div>
-      <div class="tabs">
-        <button hx-get="/fragments/todos" hx-target="#resource-pane" hx-swap="outerHTML">Todos</button>
-        <button hx-get="/fragments/users" hx-target="#resource-pane" hx-swap="outerHTML">Users</button>
-      </div>
-      {{template "todos" .Todos}}
-    </section>
-    <section class="pane right inspector">
-      <div class="kicker">02 — HTTP インスペクター</div>
-      {{template "inspector" .Inspector}}
-    </section>
-  </div>
-  <input type="checkbox" id="help-toggle" class="modal-toggle" aria-hidden="true">
-  <div class="modal">
-    <label for="help-toggle" class="modal-backdrop" aria-label="閉じる"></label>
-    <div class="modal-dialog" role="dialog" aria-modal="true" aria-label="使い方ガイド">
-      <div class="modal-head">
-        <div>
-          <div class="kicker">Quick start</div>
-          <h2 class="modal-title">使い方ガイド</h2>
+  <main id="main" tabindex="-1">
+    <p class="lead">ボタンを押すと、どんな<wbr>通信が飛び、何が返り、画面の<wbr>どこが<wbr>書き換わるのか。<wbr>HTML&nbsp;だけで<wbr>画面を<wbr>動かす<wbr>「HTMX」の<wbr>しくみを、中身を<wbr>開いて<wbr>見せる<wbr>教材です。</p>
+    <p class="no-htmx-note">画面を動かす部品を読み込めず、いまは押しても動きません。通信を確かめて、<a href="/">ページを読み込み直してください</a>。</p>
+    <div class="panes">
+      <section class="pane" aria-labelledby="act">
+        <h2 id="act"><span class="no" aria-hidden="true">01</span>押してみる</h2>
+        {{template "todos" .Todos}}
+      </section>
+      <section class="pane right" aria-labelledby="look">
+        <h2 id="look"><span class="no" aria-hidden="true">02</span>通信の中身を見る</h2>
+        {{template "inspector" .Inspector}}
+      </section>
+    </div>
+  </main>
+  <div id="guide" popover role="dialog" aria-labelledby="guide-title">
+    <div class="guide-head">
+      <h2 id="guide-title">使い方ガイド</h2>
+      <button class="btn" type="button" popovertarget="guide" popovertargetaction="hide" autofocus>閉じる</button>
+    </div>
+    <div class="guide-body">
+      <p>「押してみる」で操作すると、実際に飛んだ HTTP リクエストとサーバーの生レスポンスが「通信の中身を見る」（<strong>インスペクター</strong>）に表示されます。1 つのレスポンスで、操作した行とインスペクターが<strong>同時に</strong>書き換わるのが HTMX の OOB swap です。次の順に試してみてください。</p>
+
+      <ol class="guide-steps">
+        <li><span class="method m-POST">POST</span><span>タスクを<strong>追加</strong> → 新しい行が増え、インスペクターに <code>201 Created</code> と <code>HX-Trigger</code>（画面の隅に出るお知らせ）が出る。</span></li>
+        <li><span class="method m-PATCH">PATCH</span><span><strong>チェックを押して完了</strong>に → 1 フィールドだけの<strong>部分更新</strong>。</span></li>
+        <li><span class="method m-PUT">PUT</span><span>タスク名を<strong>編集して Enter</strong>（か「保存」）→ title+done をまとめて差し替える<strong>全置換</strong>（冪等）。</span></li>
+        <li><span class="method m-DELETE">DELETE</span><span><strong>削除</strong> → 確認ダイアログ（<code>hx-confirm</code>）の後、行が消える。</span></li>
+        <li><span class="status err">409</span><span><strong>同じ名前を再追加</strong> → 重複は <code>409 Conflict</code>。エラー応答も可視化される。</span></li>
+        <li><span class="method m-GET">GET</span><span>検索ボックスに<strong>入力</strong> → 300ms 後に絞り込み（<code>hx-trigger</code> + クエリ文字列）。「すべて・未完了・完了」でも絞り込める。</span></li>
+        <li><span class="status redir"><svg class="i" aria-hidden="true"><use href="#i-reload"/></svg></span><span>右上の<strong>「明るくする／暗くする」</strong> → Cookie 保存 + <code>HX-Redirect</code> でリロード。</span></li>
+      </ol>
+
+      <div class="legend">
+        <div class="legend-group">
+          <b>メソッド</b>
+          <span class="method m-GET">GET</span><span class="method m-POST">POST</span><span class="method m-PUT">PUT</span><span class="method m-PATCH">PATCH</span><span class="method m-DELETE">DELETE</span>
         </div>
-        <label for="help-toggle" class="modal-close" aria-label="閉じる">×</label>
-      </div>
-      <div class="modal-body">
-        <p>左ペインで操作すると、実際に飛んだ HTTP リクエストとサーバーの生レスポンスが
-        右ペインの<strong>インスペクター</strong>に表示されます。1 つのレスポンスで
-        左の行と右のインスペクターが<strong>同時に</strong>書き換わるのが HTMX の OOB swap です。
-        <span class="g-note">右ペインを見ながら、次の順に試してみてください。</span></p>
-
-        <ol class="guide-steps">
-          <li><span class="method m-POST">POST</span><span>タスクを<strong>追加</strong> → 新しい行が増え、インスペクターに <code>201 Created</code> と <code>HX-Trigger</code>（トースト）が出る。</span></li>
-          <li><span class="method m-PATCH">PATCH</span><span><strong>✓ で完了トグル</strong> → 1 フィールドだけの<strong>部分更新</strong>。</span></li>
-          <li><span class="method m-PUT">PUT</span><span>タスク名を<strong>編集して Enter</strong> → title+done をまとめて差し替える<strong>全置換</strong>（冪等）。</span></li>
-          <li><span class="method m-DELETE">DELETE</span><span><strong>削除</strong> → 確認ダイアログ（<code>hx-confirm</code>）の後、行が消える。</span></li>
-          <li><span class="status err">409</span><span><strong>同じ名前を再追加</strong> → 重複は <code>409 Conflict</code>。エラー応答も可視化される。</span></li>
-          <li><span class="method m-GET">GET</span><span>検索ボックスに<strong>入力</strong> → 300ms 後に絞り込み（<code>hx-trigger</code> + クエリ文字列）。All / Active / Done でフィルタ。</span></li>
-          <li><span class="status redir">↻</span><span>右上の<strong>テーマ切替</strong> → Cookie 保存 + <code>HX-Redirect</code> でリロード。</span></li>
-        </ol>
-
-        <div class="legend">
-          <div class="legend-group">
-            <div class="g-label">メソッド</div>
-            <span class="method m-GET">GET</span><span class="method m-POST">POST</span><span class="method m-PUT">PUT</span><span class="method m-PATCH">PATCH</span><span class="method m-DELETE">DELETE</span>
-          </div>
-          <div class="legend-group">
-            <div class="g-label">ステータス</div>
-            <span class="status ok">2xx</span><span class="status redir">3xx</span><span class="status err">4xx / 5xx</span>
-          </div>
+        <div class="legend-group">
+          <b>ステータス</b>
+          <span class="status ok">2xx</span><span class="status redir">3xx</span><span class="status err">4xx / 5xx</span>
         </div>
       </div>
     </div>
   </div>
   <div id="toasts" aria-live="polite"></div>
+  <template id="waiting">{{template "trip" .Waiting}}</template>
   <script>
     // サーバが返す `HX-Trigger: {"showToast":{"kind":"..."}}` で発火するイベント。
     // クライアントの状態管理ではなく、レスポンスヘッダ駆動の通知デモ。
@@ -291,6 +340,36 @@
       document.getElementById("toasts").appendChild(el);
       setTimeout(function () { el.remove(); }, 2600);
     });
+
+    // 押してから返事が届くまでの 1 行。返事が届けば、サーバの HTML(インスペクター)が丸ごと置き換える。
+    document.body.addEventListener("htmx:beforeRequest", function (e) {
+      var slot = e.target.closest(".slot");
+      if (slot) slot.querySelectorAll(".error").forEach(function (x) { x.remove(); });
+      var trip = document.getElementById("waiting").content.firstElementChild.cloneNode(true);
+      var verb = e.detail.requestConfig.verb.toUpperCase();
+      trip.querySelector(".method").textContent = verb;
+      trip.querySelector(".method").classList.add("m-" + verb);
+      trip.querySelector(".path").textContent = e.detail.pathInfo.finalRequestPath;
+      document.querySelector("#http-inspector .trip").replaceWith(trip);
+    });
+
+    // 行の下に出た知らせが、下端に貼り付いた「最新の交信」の裏に隠れないようにする。
+    document.body.addEventListener("htmx:load", function (e) {
+      if (e.target.classList.contains("error")) e.target.scrollIntoView({ block: "nearest" });
+    });
+
+    // 返事が届かなかったとき(止まっている・通信が切れた・15 秒待った・5xx・429)。
+    function lost() {
+      var trip = document.querySelector("#http-inspector .trip.waiting");
+      if (!trip) return;
+      trip.className = "trip gone";
+      trip.querySelector(".status").className = "status err";
+      trip.querySelector(".status").textContent = "届きません";
+      trip.querySelector(".lost").hidden = false;
+    }
+    document.body.addEventListener("htmx:sendError", lost);
+    document.body.addEventListener("htmx:timeout", lost);
+    document.body.addEventListener("htmx:responseError", function (e) { if (e.detail.xhr.status >= 500 || e.detail.xhr.status === 429) lost(); });
   </script>
 </body>
 </html>{{end}}

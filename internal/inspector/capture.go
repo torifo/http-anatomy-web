@@ -54,7 +54,7 @@ func BuildExchange(r *http.Request, body string, status int, respHeaders http.He
 	}
 	return model.Exchange{
 		Method:      r.Method,
-		Path:        r.URL.Path,
+		Path:        r.URL.RequestURI(), // the query string is part of what was sent
 		Proto:       r.Proto,
 		ReqHeaders:  reqHeaders,
 		Status:      status,

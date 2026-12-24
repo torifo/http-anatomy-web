@@ -7,10 +7,22 @@ import (
 	"strings"
 
 	"http-anatomy/internal/inspector"
+	"http-anatomy/internal/model"
+	"http-anatomy/internal/store"
 )
 
-// maxFieldLen caps stored field lengths to limit memory abuse.
+// maxFieldLen caps stored field lengths, in characters, to limit memory abuse.
 const maxFieldLen = 200
+
+// Error messages shown next to the control that failed: what happened, then
+// what to do.
+const (
+	msgNameRequired = "名前が空です。文字を入れて、もう一度送ってください。"
+	msgDuplicate    = "同じ名前のタスクがもうあります。別の名前にしてください。"
+	msgFull         = "一覧がいっぱいです。どれかを削除してから、もう一度送ってください。"
+	msgTodoGone     = "このタスクは、サーバーにもうありません。"
+	msgUserGone     = "このユーザーは、サーバーにもういません。"
+)
 
 // toast returns an HX-Trigger header value that fires a client-side
 // "showToast" event. kind is ASCII-only (created|replaced|deleted) so the
@@ -22,15 +34,29 @@ func toast(kind string) string {
 // clip trims whitespace and enforces maxFieldLen.
 func clip(s string) string {
 	s = strings.TrimSpace(s)
-	if len(s) > maxFieldLen {
-		s = s[:maxFieldLen]
+	n := 0
+	for i := range s {
+		if n == maxFieldLen {
+			s = s[:i]
+			break
+		}
+		n++
 	}
-	return s
+	return strings.Clone(s) // a plain slice would keep the whole input alive
+}
+
+// origin returns the public base URL the page was requested on. Share images
+// need absolute URLs, and the app does not know where it is deployed.
+func origin(r *http.Request) string {
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		return "https://" + r.Host
+	}
+	return "http://" + r.Host
 }
 
 // handleIndex renders the full two-pane page. A fresh visitor gets a session
-// cookie here. The inspector starts empty (this is a full load, not an HTMX
-// request), so no exchange is recorded.
+// cookie here. A full load is not an HTMX request, so no exchange is recorded;
+// the inspector shows the latest one, or stays empty when there is none.
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
@@ -45,8 +71,13 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	view := PageView{
 		Theme:     themeFrom(r),
+		Origin:    origin(r),
 		Todos:     buildTodosView(s.store.Todos(sid), "", "all"),
 		Inspector: InspectorView{OOB: false, History: s.store.History(sid)},
+		Waiting:   &model.Exchange{},
+	}
+	if len(view.Inspector.History) > 0 {
+		view.Inspector.Current = &view.Inspector.History[0]
 	}
 	out, err := renderToString("page", view)
 	if err != nil {
@@ -79,14 +110,31 @@ func (s *Server) writeWithInspector(w http.ResponseWriter, r *http.Request, sid,
 }
 
 // respondError sends an error fragment as the primary swap, still updating
-// the inspector so the failed exchange is visible too.
+// the inspector so the failed exchange is visible too. The HX-Re* headers put
+// the message inside the row or form that asked, instead of replacing it.
 func (s *Server) respondError(w http.ResponseWriter, r *http.Request, sid string, code int, msg string) {
 	primary, err := renderToString("error", ErrorView{Code: code, Message: msg})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	w.Header().Set("HX-Retarget", "closest .slot")
+	w.Header().Set("HX-Reswap", "beforeend")
 	s.writeWithInspector(w, r, sid, primary, code)
+}
+
+// respondTodo sends the changed row (nil after a delete, so the row's
+// outerHTML is replaced with nothing) and the counter above the list.
+func (s *Server) respondTodo(w http.ResponseWriter, r *http.Request, sid string, row *model.Todo, status int) {
+	primary, err := renderToString("todo-change", TodoChange{
+		Row:   row,
+		Count: buildTodosView(s.store.Todos(sid), "", "all"),
+	})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.writeWithInspector(w, r, sid, primary, status)
 }
 
 func (s *Server) handleTodosFragment(w http.ResponseWriter, r *http.Request) {
@@ -114,21 +162,20 @@ func (s *Server) handleCreateTodo(w http.ResponseWriter, r *http.Request) {
 	sid := sessionID(w, r)
 	title := clip(r.FormValue("title"))
 	if title == "" {
-		s.respondError(w, r, sid, http.StatusUnprocessableEntity, "title is required")
+		s.respondError(w, r, sid, http.StatusUnprocessableEntity, msgNameRequired)
 		return
 	}
-	t, ok := s.store.AddTodoUnique(sid, title)
-	if !ok {
-		s.respondError(w, r, sid, http.StatusConflict, "a todo with that title already exists")
-		return
-	}
-	primary, err := renderToString("todo-item", t)
+	t, err := s.store.AddTodoUnique(sid, title)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		msg := msgDuplicate
+		if err == store.ErrFull {
+			msg = msgFull
+		}
+		s.respondError(w, r, sid, http.StatusConflict, msg)
 		return
 	}
 	w.Header().Set("HX-Trigger", toast("created"))
-	s.writeWithInspector(w, r, sid, primary, http.StatusCreated)
+	s.respondTodo(w, r, sid, &t, http.StatusCreated)
 }
 
 // handlePutTodo fully replaces a todo (PUT, idempotent): both title and done
@@ -137,34 +184,29 @@ func (s *Server) handlePutTodo(w http.ResponseWriter, r *http.Request) {
 	sid := sessionID(w, r)
 	id, err := strconv.Atoi(r.PathValue("id"))
 	if err != nil {
-		s.respondError(w, r, sid, http.StatusNotFound, "invalid todo id")
+		s.respondError(w, r, sid, http.StatusNotFound, msgTodoGone)
 		return
 	}
 	title := clip(r.FormValue("title"))
 	if title == "" {
-		s.respondError(w, r, sid, http.StatusUnprocessableEntity, "title is required")
+		s.respondError(w, r, sid, http.StatusUnprocessableEntity, msgNameRequired)
 		return
 	}
 	done := r.FormValue("done") == "true" || r.FormValue("done") == "on"
 	t, found := s.store.ReplaceTodo(sid, id, title, done)
 	if !found {
-		s.respondError(w, r, sid, http.StatusNotFound, "todo not found")
-		return
-	}
-	primary, err := renderToString("todo-item", t)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		s.respondError(w, r, sid, http.StatusNotFound, msgTodoGone)
 		return
 	}
 	w.Header().Set("HX-Trigger", toast("replaced"))
-	s.writeWithInspector(w, r, sid, primary, http.StatusOK)
+	s.respondTodo(w, r, sid, &t, http.StatusOK)
 }
 
 func (s *Server) handlePatchTodo(w http.ResponseWriter, r *http.Request) {
 	sid := sessionID(w, r)
 	id, err := strconv.Atoi(r.PathValue("id"))
 	if err != nil {
-		s.respondError(w, r, sid, http.StatusNotFound, "invalid todo id")
+		s.respondError(w, r, sid, http.StatusNotFound, msgTodoGone)
 		return
 	}
 	_ = r.ParseForm()
@@ -173,56 +215,50 @@ func (s *Server) handlePatchTodo(w http.ResponseWriter, r *http.Request) {
 	if _, isEdit := r.PostForm["title"]; isEdit {
 		title := clip(r.PostForm.Get("title"))
 		if title == "" {
-			s.respondError(w, r, sid, http.StatusUnprocessableEntity, "title is required")
+			s.respondError(w, r, sid, http.StatusUnprocessableEntity, msgNameRequired)
 			return
 		}
 		t, found := s.store.UpdateTodo(sid, id, title)
 		if !found {
-			s.respondError(w, r, sid, http.StatusNotFound, "todo not found")
+			s.respondError(w, r, sid, http.StatusNotFound, msgTodoGone)
 			return
 		}
-		primary, err := renderToString("todo-item", t)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		s.writeWithInspector(w, r, sid, primary, http.StatusOK)
+		s.respondTodo(w, r, sid, &t, http.StatusOK)
 		return
 	}
 	t, found := s.store.ToggleTodo(sid, id)
 	if !found {
-		s.respondError(w, r, sid, http.StatusNotFound, "todo not found")
+		s.respondError(w, r, sid, http.StatusNotFound, msgTodoGone)
 		return
 	}
-	primary, err := renderToString("todo-item", t)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	s.writeWithInspector(w, r, sid, primary, http.StatusOK)
+	s.respondTodo(w, r, sid, &t, http.StatusOK)
 }
 
 func (s *Server) handleDeleteTodo(w http.ResponseWriter, r *http.Request) {
 	sid := sessionID(w, r)
 	id, err := strconv.Atoi(r.PathValue("id"))
 	if err != nil || !s.store.DeleteTodo(sid, id) {
-		s.respondError(w, r, sid, http.StatusNotFound, "todo not found")
+		s.respondError(w, r, sid, http.StatusNotFound, msgTodoGone)
 		return
 	}
-	// Empty primary fragment: the row's outerHTML is replaced with nothing.
 	w.Header().Set("HX-Trigger", toast("deleted"))
-	s.writeWithInspector(w, r, sid, "", http.StatusOK)
+	s.respondTodo(w, r, sid, nil, http.StatusOK)
 }
 
 func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	sid := sessionID(w, r)
 	name := clip(r.FormValue("name"))
 	if name == "" {
-		s.respondError(w, r, sid, http.StatusUnprocessableEntity, "name is required")
+		s.respondError(w, r, sid, http.StatusUnprocessableEntity, msgNameRequired)
 		return
 	}
 	email := clip(r.FormValue("email"))
-	primary, err := renderToString("user-item", s.store.AddUser(sid, name, email))
+	u, err := s.store.AddUser(sid, name, email)
+	if err != nil {
+		s.respondError(w, r, sid, http.StatusConflict, msgFull)
+		return
+	}
+	primary, err := renderToString("user-item", u)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -235,18 +271,18 @@ func (s *Server) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 	sid := sessionID(w, r)
 	id, err := strconv.Atoi(r.PathValue("id"))
 	if err != nil {
-		s.respondError(w, r, sid, http.StatusNotFound, "invalid user id")
+		s.respondError(w, r, sid, http.StatusNotFound, msgUserGone)
 		return
 	}
 	name := clip(r.FormValue("name"))
 	if name == "" {
-		s.respondError(w, r, sid, http.StatusUnprocessableEntity, "name is required")
+		s.respondError(w, r, sid, http.StatusUnprocessableEntity, msgNameRequired)
 		return
 	}
 	email := clip(r.FormValue("email"))
 	u, found := s.store.UpdateUser(sid, id, name, email)
 	if !found {
-		s.respondError(w, r, sid, http.StatusNotFound, "user not found")
+		s.respondError(w, r, sid, http.StatusNotFound, msgUserGone)
 		return
 	}
 	primary, err := renderToString("user-item", u)
@@ -261,7 +297,7 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	sid := sessionID(w, r)
 	id, err := strconv.Atoi(r.PathValue("id"))
 	if err != nil || !s.store.DeleteUser(sid, id) {
-		s.respondError(w, r, sid, http.StatusNotFound, "user not found")
+		s.respondError(w, r, sid, http.StatusNotFound, msgUserGone)
 		return
 	}
 	w.Header().Set("HX-Trigger", toast("deleted"))

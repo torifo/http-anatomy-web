@@ -1,6 +1,7 @@
 package store
 
 import (
+	"strconv"
 	"testing"
 
 	"http-anatomy/internal/model"
@@ -47,10 +48,10 @@ func TestDeleteTodo(t *testing.T) {
 
 func TestAddTodoUniqueRejectsDuplicate(t *testing.T) {
 	s := New()
-	if _, ok := s.AddTodoUnique("s", "task"); !ok {
+	if _, err := s.AddTodoUnique("s", "task"); err != nil {
 		t.Fatal("first add should succeed")
 	}
-	if _, ok := s.AddTodoUnique("s", "TASK"); ok {
+	if _, err := s.AddTodoUnique("s", "TASK"); err != ErrDuplicate {
 		t.Fatal("case-insensitive duplicate should be rejected")
 	}
 	if len(s.Todos("s")) != 1 {
@@ -93,9 +94,9 @@ func TestSessionIsolation(t *testing.T) {
 
 func TestUserCRUD(t *testing.T) {
 	s := New()
-	u := s.AddUser("sess", "Ada", "ada@example.com")
-	if u.ID != 1 {
-		t.Fatalf("want id 1 got %d", u.ID)
+	u, err := s.AddUser("sess", "Ada", "ada@example.com")
+	if err != nil || u.ID != 1 {
+		t.Fatalf("want id 1 got %d (%v)", u.ID, err)
 	}
 	got, ok := s.UpdateUser("sess", u.ID, "Ada L.", "ada.l@example.com")
 	if !ok || got.Name != "Ada L." || got.Email != "ada.l@example.com" {
@@ -103,6 +104,58 @@ func TestUserCRUD(t *testing.T) {
 	}
 	if !s.DeleteUser("sess", u.ID) {
 		t.Fatal("delete user should succeed")
+	}
+}
+
+// Anyone can open sessions, so the number kept is capped: the one unused for
+// the longest goes first, and one that is still in use stays.
+func TestSessionsAreCapped(t *testing.T) {
+	s := New()
+	s.AddTodo("active", "keep me")
+	s.AddTodo("idle", "drop me")
+	for i := range maxSessions - 1 {
+		s.Todos("active")
+		s.Todos("visitor-" + strconv.Itoa(i))
+	}
+	if len(s.sessions) != maxSessions {
+		t.Fatalf("want %d sessions, got %d", maxSessions, len(s.sessions))
+	}
+	if s.Has("idle") || len(s.Todos("active")) != 1 {
+		t.Fatal("the idle session should go first, the active one should stay")
+	}
+}
+
+func TestListsAreCapped(t *testing.T) {
+	s := New()
+	for i := range maxItems {
+		if _, err := s.AddTodoUnique("s", strconv.Itoa(i)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.AddUser("s", "u", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.AddTodoUnique("s", "one more"); err != ErrFull {
+		t.Fatalf("want ErrFull, got %v", err)
+	}
+	if _, err := s.AddUser("s", "one more", ""); err != ErrFull {
+		t.Fatalf("want ErrFull, got %v", err)
+	}
+	s.DeleteTodo("s", 1)
+	if _, err := s.AddTodoUnique("s", "one more"); err != nil {
+		t.Fatalf("a deleted row should make room: %v", err)
+	}
+}
+
+// Only the newest exchange is shown in full; the older ones are one line each.
+func TestOlderHistoryKeepsOneLine(t *testing.T) {
+	s := New()
+	full := model.Exchange{Method: "GET", Path: "/x", Status: 200, Body: "<ul>", ReqHeaders: []model.Header{{Name: "Host", Value: "h"}}, RespHeaders: []model.Header{{Name: "HX-Trigger", Value: "t"}}}
+	s.AppendHistory("s", full)
+	s.AppendHistory("s", full)
+	h := s.History("s")
+	if h[0].Body == "" || h[1].Body != "" || h[1].ReqHeaders != nil || h[1].RespHeaders != nil || h[1].Path != "/x" {
+		t.Fatalf("only the newest should keep its body and headers: %+v", h)
 	}
 }
 

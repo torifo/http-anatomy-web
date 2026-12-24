@@ -99,9 +99,9 @@ type Store struct {
 | GET | `/` | `page.html`（2ペイン全体, 初期は Todos） | — |
 | GET | `/fragments/todos` | `todos.html` | inspector |
 | GET | `/fragments/users` | `users.html` | inspector |
-| POST | `/api/todos` | 追加された `todo-item.html` | inspector |
-| PATCH | `/api/todos/{id}` | 更新後 `todo-item.html` | inspector |
-| DELETE | `/api/todos/{id}` | 削除済み断片（空） | inspector |
+| POST | `/api/todos` | 追加された `todo-item.html` | 件数・inspector |
+| PATCH | `/api/todos/{id}` | 更新後 `todo-item.html` | 件数・inspector |
+| DELETE | `/api/todos/{id}` | 削除済み断片（空） | 件数・inspector |
 | POST | `/api/users` | 追加された `user-item.html` | inspector |
 | PATCH | `/api/users/{id}` | 更新後 `user-item.html` | inspector |
 | DELETE | `/api/users/{id}` | 削除済み断片（空） | inspector |
@@ -123,12 +123,16 @@ HTMX 属性の例:
 - 不正 id（非整数）/ 不在リソース: status 404、主フラグメント = `error.html`（メッセージ）。インスペクターは通常どおり OOB 更新し 404 交信を可視化（FR-005）。
 - フォーム必須値欠落（空タイトル等）: status 422、`error.html` を返し、インスペクターに反映。
 - いずれも `http.Error` の素テキストではなく HTML 断片で返す（HTMX swap 先に収まるため）。
+- エラー断片は `HX-Retarget: closest .slot` / `HX-Reswap: beforeend` で、押した行・フォームの中に足す（行を置き換えない）。
+- 5xx・無応答・時間切れ（15 秒）は swap せず、`page.html` の script がインスペクターの先頭の行で知らせる。
 
 ## Security Considerations
 - 認証なし（公開教材）。セッション Cookie は識別のみ・機微情報を持たない。
 - すべてのユーザー入力は `html/template` の自動エスケープ下で出力。インスペクター本文（Body）は「コードとして見せる」ため `<pre>` 内にエスケープ表示し、`template.HTML` を使わない。
 - セッション ID は `crypto/rand` ベースの UUID。Cookie は `HttpOnly`、`SameSite=Lax`。
-- リクエストボディ・タイトル長に上限（例: 200 文字）を設け、メモリ濫用を抑制。
+- ほかのサイトから送られた書き込みは 403（`http.CrossOriginProtection`）。答えると、Cookie が新しいものに置き換わり、訪問者が自分の一覧に戻れなくなる。
+- 入力はすべて誰でも送れてメモリに残るので、どれにも上限を置く：項目 200 文字、本文 16KB、ヘッダー 8KB、一覧 30 件、履歴 10 件（全文は最新の 1 件だけ）、セッション 500（いちばん長く使われていないものから消す）。
+- 接続元ごとに 1 分 1,200 回まで。セッションを新しく開く呼び出しは 10 回分に数える。接続元は `X-Real-IP`（中継サーバーが上書きする）で見分け、偽れる `X-Forwarded-For` は使わない。
 
 ## Testing Strategy
 - **Unit (store)**: 採番の単調増加、Toggle/Update/Delete の整合、セッション分離（別 id が干渉しない）、History の 10 件 trim と新しい順。

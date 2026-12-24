@@ -22,15 +22,16 @@
 ```sh
 go run .            # → http://localhost:8080
 ```
-ブラウザで開いたら、右上の **?（使い方ガイド）** を押すと手順が出る。**右ペインのインスペクターを見ながら**左で操作するのがコツ。
+ブラウザで開いたら、右上の **使い方** を押すと手順が出る。**「通信の中身を見る」（インスペクター）を見ながら**操作するのがコツ。
+インスペクターは広い画面では右に並び、狭い画面では最新の 1 往復が下端に出たままになる。
 
 1. タスクを**追加** → `POST /api/todos 201`（+ `HX-Trigger` トースト）
 2. **✓ で完了トグル** → `PATCH`（部分更新）
-3. 名前を**編集して Enter** → `PUT`（全置換・冪等）
+3. 名前を**編集して Enter**（か「保存」） → `PUT`（全置換・冪等）
 4. **削除** → `DELETE`（`hx-confirm` の確認後に行が消える）
 5. **同名を再追加** → `409 Conflict`（エラーも可視化）
-6. 検索ボックスに**入力** → 300ms 後に絞込（`hx-trigger` + クエリ文字列）/ All・Active・Done でフィルタ
-7. 右上の**テーマ切替** → Cookie 保存 + `HX-Redirect` でリロード
+6. 検索ボックスに**入力** → 300ms 後に絞込（`hx-trigger` + クエリ文字列）/ すべて・未完了・完了でフィルタ
+7. 右上の**明るくする／暗くする** → Cookie 保存 + `HX-Redirect` でリロード
 
 ## コア体験
 - **非 GET の直接発行**: 標準 HTML では出せない POST / PATCH / DELETE を、ボタンやフォームから直接サーバへ叩き込む。
@@ -40,6 +41,7 @@ go run .            # → http://localhost:8080
 - **JS 状態管理なし**: クライアント側の状態は持たず、サーバが返す HTML がそのまま唯一の真実。
 
 > ⚠️ **状態は揮発する。** Todo / Users はメモリ上にのみ保持され、プロセス再起動ですべて消える(永続化なし)。
+> メモリを使い切られないよう、覚えておく訪問者は 500 人まで(しばらく来ていない人から消える)、一覧は 30 件ずつ、呼び出しは接続元ごとに 1 分 1,200 回までにしている。
 
 ## スタック
 - **言語 / ランタイム**: Go(標準ライブラリ中心 — `net/http`, `html/template`, `go:embed`)
@@ -56,7 +58,7 @@ Go 1.22 以降(メソッド付き `ServeMux` パターンを使用)。
 ### 2. ビルドとテスト
 ```sh
 go build ./...                # ビルド
-go test ./...                 # 全テスト(20 件)
+go test ./...                 # 全テスト(38 件)
 go vet ./... && gofmt -l .    # 静的チェック(CI と同じ)
 ```
 
@@ -74,27 +76,31 @@ PORT=9000 go run .     # ポート変更
 | `GET` | `/` | 2 ペインのページ全体(初回に Cookie 発行) |
 | `GET` | `/fragments/todos` , `/fragments/users` | タブ中身 + インスペクター OOB。`?q=&filter=all\|active\|done` で検索・絞込 |
 | `GET` | `/theme/toggle` | テーマ切替(Cookie `ha_theme`)→ `HX-Redirect` でリロード |
+| `GET` | `/icon.svg` , `/og.jpg` | アイコンと共有画像(`internal/web/static/`) |
 | `POST` | `/api/todos` , `/api/users` | 追加 → 新行 + OOB。重複タイトルは 409 |
 | `PUT` | `/api/todos/{id}` | **全置換**(title+done をまとめて・冪等) |
 | `PATCH` | `/api/todos/{id}` | **部分更新**(`title` あり=改名 / なし=完了トグル) |
 | `PATCH` | `/api/users/{id}` | 改名・メール更新 |
-| `DELETE` | `/api/todos/{id}` , `/api/users/{id}` | 削除(空断片)+ OOB |
+| `DELETE` | `/api/todos/{id}` , `/api/users/{id}` | 削除(行の断片は空)+ OOB |
 
-不正 id / 不在リソースは 404、必須値欠落は 422、重複は 409 を **HTML 断片**で返す。
-htmx 既定は 4xx/5xx を swap しないため、`htmx-config` の `responseHandling` を上書きして
+不正 id / 不在リソースは 404、必須値欠落は 422、重複と一覧の満杯は 409 を **HTML 断片**で返す。
+`HX-Retarget: closest .slot` と `HX-Reswap: beforeend` を付け、エラー断片は押した行・フォームの中に出す(行は置き換えない)。
+htmx 既定は 4xx を swap しないため、`htmx-config` の `responseHandling` を上書きして
 エラー断片とインスペクター OOB がブラウザでも表示されるようにしている。
+5xx・429(呼び出しすぎ)・無応答・15 秒の時間切れは swap せず、最新の交信の行に「届きません」と出す。
 
 ## 学べる HTTP / HTMX 概念
 - **HTTP メソッド**: GET / POST / PUT(全置換・冪等) / PATCH(部分更新) / DELETE
-- **ステータス**: 201 / 200 / 404 / 409(重複) / 422(検証)、エラー応答の swap 設定
-- **レスポンスヘッダ**: `HX-Trigger`(トースト発火) / `HX-Redirect`(クライアントリダイレクト)をインスペクターで可視化
+- **ステータス**: 201 / 200 / 404 / 409(重複・満杯) / 422(検証)、エラー応答の swap 設定
+- **レスポンスヘッダ**: `HX-Trigger`(トースト発火) / `HX-Redirect`(クライアントリダイレクト)/ `HX-Retarget`・`HX-Reswap`(エラーの置き場所)をインスペクターで可視化
 - **HTMX パターン**: OOB swap、swap 戦略(beforeend / outerHTML / innerHTML)、
-  `hx-trigger`(`keyup changed delay:300ms`)、`hx-include`、`hx-confirm`、`hx-indicator`
+  `hx-trigger`(`input changed delay:300ms`)、`hx-include`、`hx-select`、`hx-confirm`
 - **状態の置き場所**: Cookie + サーバレンダリング(テーマ・セッション)。クライアント側の状態管理は持たない
 
 ## OOB の仕組み(教材の核心)
 各 CRUD レスポンスは 2 部構成で返る。
-1. **主フラグメント** — `hx-target` が指す要素を差し替える HTML(例: 新しい Todo 行)
+1. **主フラグメント** — `hx-target` が指す要素を差し替える HTML(例: 新しい Todo 行)。
+   Todo の変更では、一覧の上の件数 `<span id="todo-count" hx-swap-oob="true">` も並べて返す
 2. **インスペクター断片** — `<div id="http-inspector" hx-swap-oob="true">…</div>`
 
 サーバは主フラグメントの文字列を**先に生成して捕捉**し、その内容をエスケープしてインスペクター断片に埋め込む
@@ -106,7 +112,7 @@ htmx 既定は 4xx/5xx を swap しないため、`htmx-config` の `responseHan
 - `internal/model/` … `Todo` / `User` / `Exchange`(ドメイン型・依存なし)
 - `internal/store/` … セッション別 in-memory ストア(mutex 保護・採番・履歴 trim)
 - `internal/inspector/` … リクエスト + 主フラグメント → `Exchange` 整形
-- `internal/web/` … ルーティング・Cookie・CRUD ハンドラ・テンプレート(`go:embed`)
+- `internal/web/` … ルーティング・Cookie・CRUD ハンドラ・テンプレートと静的ファイル(`go:embed`)
 - `.kiro/specs/http-anatomy/` … SDD spec(requirements / design / tasks)
 
 ## デプロイ

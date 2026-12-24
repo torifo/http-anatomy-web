@@ -1,19 +1,22 @@
 {{define "users"}}<div id="resource-pane">
-  <h2>Users</h2>
-  <form class="add" hx-post="/api/users" hx-target="#user-list" hx-swap="beforeend" hx-on::after-request="this.reset()">
-    <input name="name" placeholder="名前" required maxlength="200">
-    <input name="email" placeholder="メール" maxlength="200">
-    <button type="submit">＋ 追加</button>
+  {{template "tabs" "users"}}
+  <form id="add-user" class="add slot" hx-post="/api/users" hx-target="#user-list" hx-swap="beforeend" hx-on::after-request="if (event.detail.successful) this.reset()">
+    <input name="name" placeholder="名前" aria-label="名前" required maxlength="200" autocomplete="off">
+    <input name="email" placeholder="メール" aria-label="メール" maxlength="200" inputmode="email" autocomplete="off">
+    <button class="btn main">＋追加</button>
   </form>
   <ul id="user-list" class="list">
-    {{range .}}{{template "user-item" .}}{{end}}
+    <li class="empty">ユーザーはいません。上の欄に名前を書いて「追加」を押すと、ここに増えます。</li>
+    {{range .}}{{template "user-item" .}}
+    {{end}}
   </ul>
 </div>{{end}}
 
-{{define "user-item"}}<li id="user-{{.ID}}" class="row">
+{{define "user-item"}}<li id="user-{{.ID}}" class="row slot">
   <form hx-patch="/api/users/{{.ID}}" hx-target="#user-{{.ID}}" hx-swap="outerHTML">
-    <input class="edit" name="name" value="{{.Name}}" maxlength="200" aria-label="名前">
-    <input class="edit" name="email" value="{{.Email}}" maxlength="200" aria-label="メール">
+    <input id="user-{{.ID}}-name" name="name" value="{{.Name}}" maxlength="200" aria-label="名前" autocomplete="off">
+    <input id="user-{{.ID}}-email" name="email" value="{{.Email}}" maxlength="200" aria-label="メール" placeholder="メール" inputmode="email" autocomplete="off">
+    <button class="btn save" title="保存 (PATCH)">保存</button>
   </form>
-  <button title="削除" hx-delete="/api/users/{{.ID}}" hx-target="#user-{{.ID}}" hx-swap="outerHTML" hx-confirm="このユーザーを削除しますか？">削除</button>
+  <button class="btn" title="削除 (DELETE)" hx-delete="/api/users/{{.ID}}" hx-target="#user-{{.ID}}" hx-swap="outerHTML swap:200ms" hx-confirm="このユーザーを削除しますか？">削除</button>
 </li>{{end}}

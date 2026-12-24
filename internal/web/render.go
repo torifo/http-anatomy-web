@@ -11,6 +11,11 @@ import (
 //go:embed templates/*.html
 var templatesFS embed.FS
 
+// staticFS holds the files served as is: icon.svg and og.jpg (the share image).
+//
+//go:embed static
+var staticFS embed.FS
+
 var tmpl = template.Must(template.ParseFS(templatesFS, "templates/*.html"))
 
 // InspectorView feeds the inspector pane. OOB marks the fragment for an
@@ -31,11 +36,20 @@ type TodosView struct {
 	Done   int    // completed todos in the session (pre-filter)
 }
 
+// TodoChange feeds the response to a todo mutation: the changed row (nil after
+// a delete) plus the counter above the list, refreshed out of band.
+type TodoChange struct {
+	Row   *model.Todo
+	Count TodosView
+}
+
 // PageView feeds the full two-pane page on GET /.
 type PageView struct {
 	Theme     string // "dark" | "light"
+	Origin    string // "https://example.com", for the absolute share links
 	Todos     TodosView
 	Inspector InspectorView
+	Waiting   *model.Exchange // blank: the line shown until a reply arrives
 }
 
 // ErrorView feeds the error fragment.
